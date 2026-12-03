@@ -163,6 +163,7 @@ services:
           *identityEnv,
           *projectEnv,
           *vaultEnv,
+          *moduleGrpcEnv,
           *logEnv,
           *notificationEnv,
           *webClientPublic,

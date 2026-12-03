@@ -320,7 +320,7 @@ Alle verfügbaren Image-Variablen sind in `io3/.env.example` vollständig dokume
 
 Die Adressen der Services untereinander stehen als YAML-Anker (`x-<service>Env`) am Anfang von `io3/services.docker-compose.yml` und werden pro Service eingebunden. Sie zeigen auf `${INSTANCE_HTTP_TYPE}://${EXTERNALADDRESS}:${INSTANCE_PORT_PREFIX}<Port>` (siehe Port-Schema) und tragen `SHARED_SECRET` als gemeinsames Secret; zusätzliche Werte in der `.env` sind dafür nicht nötig.
 
-Das Modul-Secret setzt der Anker `x-moduleGrpcEnv` (`SERVICE__MODULEGRPC__SHAREDSECRET` aus `MODULE_SHARED_SECRET`). Ihn bekommen die Dienste, die Module aufrufen (Project, Worker Queue, Workflow, Inbox, AI RAG, AI Chat, Client Service, Data Flow, Integration Flow, Lookup), und in `io3/modules.docker-compose.yml` alle Module. Eigene Module in Override-Dateien brauchen dieselbe Zeile.
+Das Modul-Secret setzt der Anker `x-moduleGrpcEnv` (`SERVICE__MODULEGRPC__SHAREDSECRET` aus `MODULE_SHARED_SECRET`). Ihn bekommen die Dienste, die Module aufrufen (Project, Vault, Worker Queue, Workflow, Inbox, AI RAG, AI Chat, Client Service, Data Flow, Integration Flow, Lookup), und in `io3/modules.docker-compose.yml` alle Module. Eigene Module in Override-Dateien brauchen dieselbe Zeile.
 
 | Service | Eingebundene Endpunkte (Auszug) | Wofür |
 |---|---|---|
