@@ -68,6 +68,7 @@ Datei: `io3/.env`
 Dienste rufen Module nur mit dem Modul-Secret auf (`authorization: Bearer <MODULE_SHARED_SECRET>`), die Module lehnen Aufrufe ohne passendes Secret ab. In den Containern heißt der Wert `SERVICE__MODULEGRPC__SHAREDSECRET`; die Compose-Dateien setzen ihn über den Anker `x-moduleGrpcEnv`.
 
 - **Pflicht:** Ohne Wert ruft kein Dienst ein Modul auf. Jeder Modulaufruf scheitert dann mit `MODULE_SECRET_MISSING`.
+- **Vault:** Der Vault ruft Module für den Test der Benutzer-Anmeldung auf (Verbindungsarten aus Modulen mit Zugangsdaten je Benutzer). Ohne Modul-Secret startet er zwar, aber jedes Speichern mit Test endet mit `USER_CREDENTIAL_TEST_UNAVAILABLE`.
 - **Nicht gleich `SHARED_SECRET`:** Die Module kennen nur das Modul-Secret. Bei gleichem Wert starten die Dienste nicht.
 - **Nur ASCII:** Der Wert geht als gRPC-Header mit. HEX oder base64 verwenden, z. B. `openssl rand -hex 32`. `setup.sh` erzeugt ihn so und prüft beide Regeln.
 - **Gleicher Wert überall:** Alle Dienste und alle Module bekommen denselben Wert, auch Kundenmodule und Module aus eigenen Override-Dateien. YAML-Anker gelten nur innerhalb einer Datei; eigene Module brauchen die Zeile deshalb selbst:
