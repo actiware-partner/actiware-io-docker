@@ -56,6 +56,7 @@ Die vollständige Schritt-für-Schritt-Anleitung mit allen Variablen, Zertifikat
   - AiChat anbinden, Netzsperre, Prüfen
 
 - [Verschlüsselung und KI-Aufträge](./verschluesselung-und-ki-auftraege.md)
+- [Schlüssel rotieren](./schluesselrotation.md): Schlüsselringe der fünf Schlüssel der Datenbank-Verschlüsselung, Umstellen einer bestehenden `.env`
   - Schlüssel für sensible Workflows und für die AI Transcription (Pflicht)
   - Rotation in zwei Schritten, Sicherung getrennt von der Datenbank
   - KI- und Berichts-Aufträge des Workflow Service ein- und ausschalten

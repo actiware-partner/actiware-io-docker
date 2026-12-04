@@ -279,7 +279,6 @@ cp .env.example .env
 | `ADDITIONAL_REDIRECT_URIS` | — | Weitere Anmelde-Rücksprungadressen, getrennt durch `;` (z. B. Edge-Sidebar), siehe [Anmelde-Adressen](docs/administration/anmelde-adressen.md) |
 | `REDIRECT_URI_CHECK` | `enforce` | Prüfung der Anmelde-Adressen; `warn` nur kurzzeitig zur Fehlersuche |
 | `DEFAULT_VALIDITY_PERIOD` | `86400` | Token-Gültigkeit in Sekunden |
-| `WORKFLOW_ENCRYPTION_KEY_ID` | `kek-1` | Name des Workflow-Schlüssels im Schlüsselring |
 | `TRANSCRIPTION_AUDIT_PSEUDONYM_KEY` | — | Pseudonyme der Benutzer im Audit der AI Transcription; leer: „Person“ |
 | `MODULE_ORIGIN_TEMPLATE` | — | Herkunft eines Moduls für die Modul-Oberflächen im Client, z. B. `https://{module}.modules.<EXTERNALADDRESS>:30012`; braucht Wildcard-DNS und -Zertifikat. Leer: Modul-Oberflächen aus, siehe [Modul-Oberflächen im Client](docs/administration/modul-oberflaechen.md) |
 | `MODULE_PROXY_EXTRA_HOST_ORIGIN` | — | Weitere Herkunft, die Module einbetten darf, z. B. `chrome-extension://<erweiterungs-id>` der Edge-Sidebar |

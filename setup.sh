@@ -9,6 +9,7 @@
 #   - INSTALLATIONSNACHWEIS.md  (Kennwörter im Klartext, nach dem Sichern löschen!)
 #
 # Aufruf:  ./setup.sh
+#          ./setup.sh --migrate-keyring   bestehende io3/.env auf Schlüsselringe umstellen (IO3-4355)
 #
 set -euo pipefail
 
@@ -46,11 +47,22 @@ Bei jedem Kennwort/Schlüssel wird ein zufälliger Wert vorgeschlagen:
   Enter / j   Vorschlag übernehmen
   n           neuen Vorschlag erzeugen
   e           eigenen Wert eingeben
+
+Verwendung: ./setup.sh --migrate-keyring
+
+Stellt eine bestehende io3/.env auf Schlüsselringe um (IO3-4355), ohne etwas
+anderes zu ändern: WORKFLOW_ENCRYPTION_KEY und TRANSCRIPTION_ENCRYPTION_KEY
+bekommen ihre Id ("kek-1:<Schlüssel>", "1:<Schlüssel>"), die früheren
+Variablen *_KEY_ID, *_ACTIVE_KEY_ID und *_KEY_2 entfallen. Ein Schlüssel ohne
+Id, der wie "<id>:..." aussieht, bekommt ein führendes ":". Vorher wird die
+Datei als .bak-<Zeitstempel> gesichert. Ein zweiter Aufruf ändert nichts.
 EOF
 }
 
+MODE=setup
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
+  --migrate-keyring) MODE=migrate ;;
   "") ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -231,29 +243,72 @@ check_module_secret() {
   return 0
 }
 
+# Schlüsselringe (IO3-4348): "k2:<neu>,k1:<alt>", der erste Eintrag verschlüsselt.
+# Ein Eintrag ist "<id>:<schlüssel>" (Id [A-Za-z0-9_-], höchstens 32 Zeichen);
+# ohne Id (oder mit führendem ":") ist er der Schlüssel aus der Zeit vor den Ringen.
+KEY_ID_PATTERN='^[A-Za-z0-9_-]{1,32}:'
+
+ring_keys() { # Ring -> je Zeile ein Schlüssel ohne Id
+  printf '%s\n' "$1" | tr ',' '\n' | sed -E "s/$KEY_ID_PATTERN//; s/^://"
+}
+
+ring_has_ids() { # jeder Eintrag des Rings hat eine Id
+  local entry
+  while IFS= read -r entry; do
+    printf '%s' "$entry" | grep -Eq "$KEY_ID_PATTERN" || return 1
+  done < <(printf '%s\n' "$1" | tr ',' '\n')
+  return 0
+}
+
+with_key_id() { # KEY, Id: ein einzelner Schlüssel ohne Id wird zum ersten Eintrag mit dieser Id
+  local value; value="$(getv "$1")"
+  case "$value" in
+    *,*) ;;
+    *) ring_has_ids "$value" || setv "$1" "$2:${value#:}" ;;
+  esac
+}
+
 # Der Identity Service startet ohne gültigen Installationsschlüssel nicht und
 # fällt nicht auf ENCRYPTION_KEY zurück (IO3-3489). Eine Mindestlänge gibt es
-# nicht (IO3-3937), er darf nur nicht leer sein.
+# nicht (IO3-3937), kein Eintrag des Rings darf leer sein.
 check_identity_key() {
+  local key
   if [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; then
     warn "IDENTITY_ENCRYPTION_KEY darf nicht leer sein, sonst startet der Identity Service nicht."
     return 1
   fi
+  while IFS= read -r key; do
+    if [ -z "$key" ]; then
+      warn "IDENTITY_ENCRYPTION_KEY: Kein Eintrag des Schlüsselrings darf leer sein."
+      return 1
+    fi
+  done < <(ring_keys "$1")
   return 0
 }
 
-# Workflow Service und AI Transcription Service starten nur mit einem
-# Schlüssel aus genau 32 Byte als Base64 (IO3-3797). Der Workflow Service
-# lehnt außerdem einen Schlüssel ab, der dem SHARED_SECRET gleicht.
+# Workflow Service und AI Transcription Service starten nur mit Schlüsseln aus
+# genau 32 Byte als Base64 (IO3-3797), jeder Eintrag des Rings mit Id (IO3-4353,
+# IO3-4354; ein einzelner Schlüssel ohne Id bekommt sie danach). Der Workflow
+# Service lehnt außerdem einen Schlüssel ab, der dem SHARED_SECRET gleicht.
 check_b64_key() {
-  if ! printf '%s' "$1" | LC_ALL=C grep -Eq '^[A-Za-z0-9+/]{43}=$'; then
-    warn "Der Schlüssel muss Base64 von genau 32 Byte sein (44 Zeichen, endet auf \"=\"), z. B. openssl rand -base64 32."
-    return 1
-  fi
-  if [ "$1" = "$(getv SHARED_SECRET)" ]; then
-    warn "Der Schlüssel darf nicht gleich SHARED_SECRET sein."
-    return 1
-  fi
+  local key
+  case "$1" in
+    *,*)
+      if ! ring_has_ids "$1"; then
+        warn "Jeder Eintrag des Schlüsselrings braucht eine Id: kek-2:<Base64>,kek-1:<Base64>."
+        return 1
+      fi ;;
+  esac
+  while IFS= read -r key; do
+    if ! printf '%s' "$key" | LC_ALL=C grep -Eq '^[A-Za-z0-9+/]{43}=$'; then
+      warn "Jeder Schlüssel muss Base64 von genau 32 Byte sein (44 Zeichen, endet auf \"=\"), z. B. openssl rand -base64 32."
+      return 1
+    fi
+    if [ "$key" = "$(getv SHARED_SECRET)" ]; then
+      warn "Kein Schlüssel darf gleich SHARED_SECRET sein."
+      return 1
+    fi
+  done < <(ring_keys "$1")
   return 0
 }
 
@@ -313,6 +368,105 @@ check_placeholders() { # Datei: übrig gebliebene <PLATZHALTER> melden
     OPEN_ITEMS+=("\`${file#"$ROOT"/}\`: Platzhalter nicht ersetzt: \`$hit\`")
   done < <(grep -E '^[A-Za-z0-9_]+=<[^>]+>' "$file" || true)
 }
+
+# -----------------------------------------------------------------------------
+# Bestehende io3/.env auf Schlüsselringe umstellen (IO3-4355)
+# -----------------------------------------------------------------------------
+env_get() { # Datei, KEY -> Wert der ersten nicht auskommentierten Zeile (leer, wenn es sie nicht gibt)
+  K="$2" awk 'index($0, ENVIRON["K"] "=") == 1 { print substr($0, length(ENVIRON["K"]) + 2); exit }' "$1"
+}
+
+env_put() { # Datei, KEY, Wert: ersetzt die erste Zeile KEY=
+  local tmp; tmp="$(mktemp)"
+  K="$2" V="$3" awk 'index($0, ENVIRON["K"] "=") == 1 && !done { print ENVIRON["K"] "=" ENVIRON["V"]; done = 1; next } { print }' "$1" > "$tmp"
+  cat "$tmp" > "$1"
+  rm -f "$tmp"
+}
+
+env_drop() { # Datei, KEY: entfernt KEY= und "# KEY=", Rückgabe 0, wenn etwas entfernt wurde
+  local tmp; tmp="$(mktemp)"
+  grep -Eq "^(# ?)?$2=" "$1" || { rm -f "$tmp"; return 1; }
+  K="$2" awk 'index($0, ENVIRON["K"] "=") == 1 || index($0, "# " ENVIRON["K"] "=") == 1 || index($0, "#" ENVIRON["K"] "=") == 1 { next } { print }' "$1" > "$tmp"
+  cat "$tmp" > "$1"
+  rm -f "$tmp"
+  return 0
+}
+
+is_placeholder() { case "$1" in "<"*">") return 0 ;; esac; return 1; }
+
+# Baut den Ring aus dem früheren Format: Schlüssel, Id, zweiter Schlüssel, seine Id, aktive Id.
+# Der aktive Eintrag kommt nach vorn.
+legacy_ring() {
+  local key=$1 id=$2 key2=$3 id2=$4 active=$5 ring
+  ring="$id:$key"
+  if [ -n "$key2" ] && [ -n "$id2" ] && ! is_placeholder "$key2"; then
+    if [ "$active" = "$id2" ]; then ring="$id2:$key2,$ring"; else ring="$ring,$id2:$key2"; fi
+  fi
+  printf '%s' "$ring"
+}
+
+migrate_keyring() {
+  local file="$IO3_DIR/.env" backup changed=0 value key
+  [ -f "$file" ] || die "io3/.env nicht gefunden: erst ./setup.sh ausführen."
+  backup="$file.bak-$STAMP"
+  cp -p "$file" "$backup"
+
+  section "Schlüsselringe in io3/.env (IO3-4355)"
+
+  # Workflow Service: bisher WORKFLOW_ENCRYPTION_KEY + _KEY_ID (Standard kek-1), bei einer Rotation _KEY_2 + _KEY_2_ID
+  # und _ACTIVE_KEY_ID. Jetzt ein Ring in WORKFLOW_ENCRYPTION_KEY, jeder Eintrag mit Id.
+  value="$(env_get "$file" WORKFLOW_ENCRYPTION_KEY)"
+  if [ -n "$value" ] && ! is_placeholder "$value" && ! ring_has_ids "$value"; then
+    local id; id="$(env_get "$file" WORKFLOW_ENCRYPTION_KEY_ID)"
+    env_put "$file" WORKFLOW_ENCRYPTION_KEY "$(legacy_ring "$value" "${id:-kek-1}" \
+      "$(env_get "$file" WORKFLOW_ENCRYPTION_KEY_2)" "$(env_get "$file" WORKFLOW_ENCRYPTION_KEY_2_ID)" \
+      "$(env_get "$file" WORKFLOW_ENCRYPTION_ACTIVE_KEY_ID)")"
+    ok "WORKFLOW_ENCRYPTION_KEY als Schlüsselring mit Id ${id:-kek-1}"
+    changed=1
+  fi
+  for key in WORKFLOW_ENCRYPTION_KEY_ID WORKFLOW_ENCRYPTION_ACTIVE_KEY_ID WORKFLOW_ENCRYPTION_KEY_2 WORKFLOW_ENCRYPTION_KEY_2_ID; do
+    if env_drop "$file" "$key"; then ok "$key entfernt"; changed=1; fi
+  done
+
+  # AI Transcription: bisher TRANSCRIPTION_ENCRYPTION_KEY als Hauptschlüssel 1, bei einer Rotation _KEY_2 als 2 und
+  # _ACTIVE_KEY_ID (Standard 1). Jetzt ein Ring in TRANSCRIPTION_ENCRYPTION_KEY, jeder Eintrag mit Id.
+  value="$(env_get "$file" TRANSCRIPTION_ENCRYPTION_KEY)"
+  if [ -n "$value" ] && ! is_placeholder "$value" && ! ring_has_ids "$value"; then
+    env_put "$file" TRANSCRIPTION_ENCRYPTION_KEY "$(legacy_ring "$value" 1 \
+      "$(env_get "$file" TRANSCRIPTION_ENCRYPTION_KEY_2)" 2 "$(env_get "$file" TRANSCRIPTION_ENCRYPTION_ACTIVE_KEY_ID)")"
+    ok "TRANSCRIPTION_ENCRYPTION_KEY als Schlüsselring mit Id 1"
+    changed=1
+  fi
+  for key in TRANSCRIPTION_ENCRYPTION_ACTIVE_KEY_ID TRANSCRIPTION_ENCRYPTION_KEY_2; do
+    if env_drop "$file" "$key"; then ok "$key entfernt"; changed=1; fi
+  done
+
+  # ENCRYPTION_KEY, VAULT_ENCRYPTION_KEY, IDENTITY_ENCRYPTION_KEY: ein einzelner Schlüssel ohne Id bleibt, wie er ist.
+  # Ob ein Wert der Form "<id>:..." schon ein Ring ist oder ein alter Schlüssel mit ":", lässt sich nicht erkennen.
+  for key in ENCRYPTION_KEY VAULT_ENCRYPTION_KEY IDENTITY_ENCRYPTION_KEY; do
+    value="$(env_get "$file" "$key")"
+    { [ -z "$value" ] || is_placeholder "$value"; } && continue
+    case "$value" in
+      *,*) ring_has_ids "$value" ||
+             warn "$key enthält ein Komma und wird als Schlüsselring gelesen. War es ein einzelner alter Schlüssel, muss er rotiert werden." ;;
+      *) printf '%s' "$value" | grep -Eq "$KEY_ID_PATTERN" &&
+           warn "$key sieht aus wie \"<id>:...\". War das ein alter Schlüssel mit \":\" (nicht von setup.sh erzeugt), als \":<wert>\" eintragen." ;;
+    esac
+  done
+
+  if [ "$changed" -eq 1 ]; then
+    warn "Sicherung: ${backup#"$ROOT"/} (enthält Schlüssel, nach Prüfung löschen)."
+    info "Danach die Dienste neu starten: cd io3 && docker compose up -d"
+  else
+    rm -f "$backup"
+    ok "io3/.env ist schon umgestellt, nichts zu tun."
+  fi
+}
+
+if [ "$MODE" = migrate ]; then
+  migrate_keyring
+  exit 0
+fi
 
 # -----------------------------------------------------------------------------
 # Start
@@ -398,13 +552,18 @@ if [ "$WITH_IO3" -eq 1 ]; then
   ask_generated CLIENT_SECRET            "OAuth2 Client-Secret"                        alnum32 "io3" "Authentifizierung zwischen den Services"
   ask_generated SHARED_SECRET            "Shared Secret (32 Zeichen HEX)"              hex32   "io3" "interne Service-zu-Service-Kommunikation"
   ask_generated MODULE_SHARED_SECRET     "Modul-Secret (64 Zeichen HEX)"               hex64   "io3" "Aufrufe der Dienste an die Module, gleich in allen Diensten und Modulen, ungleich SHARED_SECRET" check_module_secret
-  ask_generated ENCRYPTION_KEY           "Verschlüsselungsschlüssel (32 Zeichen HEX)"  hex32   "io3" "Datenverschlüsselung at rest, nach Inbetriebnahme nicht mehr ändern"
-  ask_generated VAULT_ENCRYPTION_KEY     "Schlüssel des Vault (32 Zeichen HEX)"        hex32   "io3" "gespeicherte Zugangsdaten des Vault Service, nach Inbetriebnahme nicht mehr ändern"
-  ask_generated IDENTITY_ENCRYPTION_KEY  "Schlüssel der Identity (64 Zeichen HEX)"     hex64   "io3" "gespeicherte Secrets und Signaturschlüssel des Identity Service, nach Inbetriebnahme nicht mehr ändern" check_identity_key
-  # Feste Id des ersten Schlüssels im Schlüsselring des Workflow Service; eine Rotation ergänzt weitere.
-  setv WORKFLOW_ENCRYPTION_KEY_ID "kek-1"
-  ask_generated WORKFLOW_ENCRYPTION_KEY  "Schlüssel des Workflow Service (Base64, 32 Byte)" b64key "io3" "Daten sensibler Workflows (Schlüssel-Id $(getv WORKFLOW_ENCRYPTION_KEY_ID)), getrennt von der Datenbank sichern, nach Inbetriebnahme nicht mehr ändern" check_b64_key
-  ask_generated TRANSCRIPTION_ENCRYPTION_KEY "Hauptschlüssel der AI Transcription (Base64, 32 Byte)" b64key "io3" "Audio und Transkripte verschlüsselter Aufträge, nach Inbetriebnahme nicht mehr ändern" check_b64_key
+  # Die fünf Schlüssel der Datenbank-Verschlüsselung sind Schlüsselringe (IO3-4348): der Vorschlag ist der erste
+  # Eintrag, die Id kommt danach dazu ("k1:<schlüssel>"). Eine Rotation stellt einen neuen Eintrag davor.
+  ask_generated ENCRYPTION_KEY           "Verschlüsselungsschlüssel (32 Zeichen HEX)"  hex32   "io3" "Datenverschlüsselung at rest (Project Service, Sicherheitsdaten an den Vault), nur per Rotation ändern"
+  with_key_id ENCRYPTION_KEY k1
+  ask_generated VAULT_ENCRYPTION_KEY     "Schlüssel des Vault (32 Zeichen HEX)"        hex32   "io3" "gespeicherte Zugangsdaten des Vault Service, nur per Rotation ändern"
+  with_key_id VAULT_ENCRYPTION_KEY k1
+  ask_generated IDENTITY_ENCRYPTION_KEY  "Schlüssel der Identity (64 Zeichen HEX)"     hex64   "io3" "gespeicherte Secrets und Signaturschlüssel des Identity Service, nur per Rotation ändern" check_identity_key
+  with_key_id IDENTITY_ENCRYPTION_KEY k1
+  ask_generated WORKFLOW_ENCRYPTION_KEY  "Schlüssel des Workflow Service (Base64, 32 Byte)" b64key "io3" "Daten sensibler Workflows, getrennt von der Datenbank sichern, nur per Rotation ändern" check_b64_key
+  with_key_id WORKFLOW_ENCRYPTION_KEY kek-1
+  ask_generated TRANSCRIPTION_ENCRYPTION_KEY "Hauptschlüssel der AI Transcription (Base64, 32 Byte)" b64key "io3" "Audio und Transkripte verschlüsselter Aufträge, nur per Rotation ändern" check_b64_key
+  with_key_id TRANSCRIPTION_ENCRYPTION_KEY 1
   ask_generated TRANSCRIPTION_AUDIT_PSEUDONYM_KEY "Pseudonym-Schlüssel des Transcription-Audits (Base64)" b64key "io3" "Pseudonyme der Benutzer im Audit der AI Transcription"
 
   # --- E-Mail ---------------------------------------------------------------
@@ -469,7 +628,7 @@ if [ "$WITH_IO3" -eq 1 ]; then
   build_env "$IO3_DIR" \
     EXTERNALADDRESS INSTANCE_PORT_PREFIX TIMEZONE \
     DEFAULT_USER DEFAULT_PASS CLIENT_SECRET SHARED_SECRET MODULE_SHARED_SECRET ENCRYPTION_KEY VAULT_ENCRYPTION_KEY IDENTITY_ENCRYPTION_KEY \
-    WORKFLOW_ENCRYPTION_KEY WORKFLOW_ENCRYPTION_KEY_ID TRANSCRIPTION_ENCRYPTION_KEY TRANSCRIPTION_AUDIT_PSEUDONYM_KEY \
+    WORKFLOW_ENCRYPTION_KEY TRANSCRIPTION_ENCRYPTION_KEY TRANSCRIPTION_AUDIT_PSEUDONYM_KEY \
     SOLR_TOKEN SOLR_USER SOLR_PASS SOL_BASE_INDEXNAME \
     S3_BUCKET_NAME_PREFIX S3_ACCESS_KEY S3_SECRET_KEY \
     DATABASE_USER DATABASE_PASS DATABASE_SERVER DATABASE_PORT DATABASE_PREFIX \
@@ -514,7 +673,7 @@ write_proof() {
 > - Das Dokument dient **ausschließlich als Installationsnachweis** und ist keine Ablage für Kennwörter.
 > - Nach dem Sichern **diese Datei löschen** (\`rm INSTALLATIONSNACHWEIS.md\`).
 > - Nicht per E-Mail versenden und nicht in Git einchecken.
-> - Den \`ENCRYPTION_KEY\`, den \`VAULT_ENCRYPTION_KEY\`, den \`IDENTITY_ENCRYPTION_KEY\`, den \`WORKFLOW_ENCRYPTION_KEY\` und den \`TRANSCRIPTION_ENCRYPTION_KEY\` nach der Inbetriebnahme nicht mehr ändern: bereits verschlüsselte Daten wären sonst nicht mehr lesbar.
+> - Den \`ENCRYPTION_KEY\`, den \`VAULT_ENCRYPTION_KEY\`, den \`IDENTITY_ENCRYPTION_KEY\`, den \`WORKFLOW_ENCRYPTION_KEY\` und den \`TRANSCRIPTION_ENCRYPTION_KEY\` nur per Rotation ändern (\`docs/administration/schluesselrotation.md\`), nie einfach ersetzen: bereits verschlüsselte Daten wären sonst nicht mehr lesbar.
 > - Den \`WORKFLOW_ENCRYPTION_KEY\` getrennt von den Datenbanksicherungen aufbewahren: Wer beides hat, liest die Daten sensibler Workflows.
 
 ## Installation
