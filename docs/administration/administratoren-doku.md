@@ -150,7 +150,7 @@ Wird das Modul-Secret später geändert, Dienste und Module neu starten (`docker
 
 Der Workflow Service verschlüsselt die Daten sensibler Workflows und führt KI- und Berichts-Aufträge aus, der AI Transcription Service verschlüsselt Aufträge mit der Richtlinie `local`. Beide starten nur mit ihrem Schlüssel. Reihenfolge beim Update im Verzeichnis `io3`:
 
-1. `WORKFLOW_ENCRYPTION_KEY`, `WORKFLOW_ENCRYPTION_KEY_ID=kek-1` und `TRANSCRIPTION_ENCRYPTION_KEY` in `io3/.env` setzen (je `openssl rand -base64 32`), optional `TRANSCRIPTION_AUDIT_PSEUDONYM_KEY`. Die Schlüssel getrennt von den Datenbanksicherungen ablegen.
+1. `WORKFLOW_ENCRYPTION_KEY=kek-1:<schlüssel>` und `TRANSCRIPTION_ENCRYPTION_KEY=1:<schlüssel>` in `io3/.env` setzen (je `openssl rand -base64 32`), optional `TRANSCRIPTION_AUDIT_PSEUDONYM_KEY`. Steht schon ein Schlüssel ohne Id oder `WORKFLOW_ENCRYPTION_KEY_ID` darin, stellt `./setup.sh --migrate-keyring` um. Die Schlüssel getrennt von den Datenbanksicherungen ablegen.
 2. Optional `WORKFLOW_AI_JOBS_ENABLED` und `WORKFLOW_REPORT_JOBS_ENABLED` setzen (Standard `true`).
 3. `docker compose pull && docker compose up -d`.
 

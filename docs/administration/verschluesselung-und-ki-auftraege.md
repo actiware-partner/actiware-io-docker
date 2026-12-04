@@ -10,16 +10,13 @@ Diese Seite beschreibt die Schlüssel des Workflow Service und des AI Transcript
 
 | Variable in `io3/.env` | Pflicht | Im Container | Zweck |
 |---|---|---|---|
-| `WORKFLOW_ENCRYPTION_KEY` | ✅ | `SERVICE__ENCRYPTION__KEYS__0__VALUE` (Workflow) | Hauptschlüssel für die Daten sensibler Workflows |
-| `WORKFLOW_ENCRYPTION_KEY_ID` | ➖ | `SERVICE__ENCRYPTION__KEYS__0__ID` (Workflow) | Name dieses Schlüssels, Standard `kek-1` |
-| `WORKFLOW_ENCRYPTION_ACTIVE_KEY_ID` | ➖ | `SERVICE__ENCRYPTION__ACTIVEKEYID` (Workflow) | Schlüssel für neue Vorgänge, leer: `WORKFLOW_ENCRYPTION_KEY_ID`. Nur bei einer Rotation setzen |
-| `TRANSCRIPTION_ENCRYPTION_KEY` | ✅ | `SERVICE__ENCRYPTION__MASTERKEYS__1` (AI Transcription) | Hauptschlüssel für Aufträge mit der Verschlüsselungsrichtlinie `local` |
-| `TRANSCRIPTION_ENCRYPTION_ACTIVE_KEY_ID` | ➖ | `SERVICE__ENCRYPTION__ACTIVEKEYID` (AI Transcription) | Schlüssel für neue Aufträge, Standard `1`. Nur bei einer Rotation setzen |
+| `WORKFLOW_ENCRYPTION_KEY` | ✅ | `SERVICE__ENCRYPTION__KEYRING` (Workflow) | Schlüsselring der Hauptschlüssel für die Daten sensibler Workflows, `kek-1:<Base64>` |
+| `TRANSCRIPTION_ENCRYPTION_KEY` | ✅ | `SERVICE__ENCRYPTION__KEYRING` (AI Transcription) | Schlüsselring der Hauptschlüssel für Aufträge mit der Verschlüsselungsrichtlinie `local`, `1:<Base64>` |
 | `TRANSCRIPTION_AUDIT_PSEUDONYM_KEY` | ➖ | `SERVICE__AUDIT__PSEUDONYMKEY` (AI Transcription) | Pseudonyme der Benutzer im Audit; leer: alle Benutzer erscheinen als „Person“ |
 | `WORKFLOW_AI_JOBS_ENABLED` | ➖ | `SERVICE__AIJOBS__ENABLED` (Workflow) | KI-Aufträge abarbeiten, Standard `true` |
 | `WORKFLOW_REPORT_JOBS_ENABLED` | ➖ | `SERVICE__REPORTJOBS__ENABLED` (Workflow) | Berichts-Aufträge abarbeiten, Standard `true` |
 
-`setup.sh` erzeugt die drei Schlüssel für neue Installationen (32 Zufallsbytes als Base64) und schreibt sie in `INSTALLATIONSNACHWEIS.md`. Von Hand: `openssl rand -base64 32`. Ein gültiger Schlüssel hat 44 Zeichen und endet auf `=`.
+`setup.sh` erzeugt die drei Schlüssel für neue Installationen (32 Zufallsbytes als Base64, die beiden Hauptschlüssel mit Id `kek-1:` bzw. `1:`) und schreibt sie in `INSTALLATIONSNACHWEIS.md`. Von Hand: `openssl rand -base64 32`. Ein gültiger Schlüssel hat 44 Zeichen und endet auf `=`. Beide Hauptschlüssel sind Schlüsselringe; Format und Rotation stehen unter [Schlüssel rotieren](./schluesselrotation.md). Eine `.env` aus der Zeit vor den Ringen stellt `./setup.sh --migrate-keyring` um.
 
 > [!WARNING]
 > Workflow Service und AI Transcription Service starten nicht, wenn ihr Schlüssel leer oder ungültig ist. Bestehende Installationen tragen beide Schlüssel deshalb **vor** dem Update in `io3/.env` ein, siehe [Update einer bestehenden Installation](#update-einer-bestehenden-installation).
@@ -30,9 +27,9 @@ Vorgänge eines Workflows, der als „enthält sensible Daten“ markiert ist, s
 
 Regeln:
 
-- **Format:** Base64 von genau 32 Byte. Ein anderer Wert verhindert den Start.
-- **Eigener Wert:** Nie gleich `SHARED_SECRET`, sonst startet der Dienst nicht.
-- **Nie ändern oder entfernen:** Ohne den Schlüssel sind die Daten der sensiblen Vorgänge verloren. Es gibt keinen Notzugang. Für einen Wechsel gibt es die [Rotation](#rotation-des-workflow-schlüssels).
+- **Format:** Schlüsselring `kek-2:<Base64>,kek-1:<Base64>`, jeder Eintrag mit Id und Base64 von genau 32 Byte. Ein anderer Wert verhindert den Start.
+- **Eigener Wert:** Kein Schlüssel gleich `SHARED_SECRET`, sonst startet der Dienst nicht.
+- **Nie einfach ersetzen oder entfernen:** Ohne den Schlüssel sind die Daten der sensiblen Vorgänge verloren. Es gibt keinen Notzugang. Für einen Wechsel gibt es die [Rotation](./schluesselrotation.md).
 - **Getrennt sichern:** Den Schlüssel so aufbewahren, dass er zu jeder Datenbanksicherung auffindbar bleibt, aber nie im selben Backup wie die Datenbank. Wer beides hat, liest alles.
 - **Gleicher Schlüsselring überall:** Laufen mehrere Instanzen des Workflow Service, bekommen alle dieselben Schlüssel.
 
@@ -42,24 +39,7 @@ Vorgänge, die vor der Verschlüsselung als sensibel gestartet wurden, bleiben u
 
 ### Rotation des Workflow-Schlüssels
 
-Die Rotation braucht zwei Schritte. Beide in einem Schritt wären falsch: Eine Instanz mit dem alten Schlüsselring könnte Vorgänge nicht lesen, die eine schon umgestellte Instanz angelegt hat.
-
-1. In `io3/services.docker-compose.yml` beim `io-workflow-service` die beiden Zeilen `SERVICE__ENCRYPTION__KEYS__1__…` einkommentieren und in `io3/.env` ergänzen:
-
-   ```bash
-   WORKFLOW_ENCRYPTION_KEY_2_ID=kek-2
-   WORKFLOW_ENCRYPTION_KEY_2=<Ergebnis von openssl rand -base64 32>
-   ```
-
-   Danach `docker compose up -d io-workflow-service` und warten, bis alle Instanzen mit dem neuen Ring laufen.
-2. `WORKFLOW_ENCRYPTION_ACTIVE_KEY_ID=kek-2` in `io3/.env` setzen und erneut `docker compose up -d io-workflow-service`. Neue sensible Vorgänge bekommen ab jetzt den neuen Schlüssel. Die vorhandenen Datenschlüssel wickelt der Dienst im Hintergrund neu ein (alle 300 Sekunden, Log: „Wrapped n data key(s) anew with the key …“).
-3. Die Rotation ist fertig, wenn diese Abfrage in der Datenbank `io3-backend-workflow` 0 ergibt:
-
-   ```sql
-   SELECT count(*) FROM workflow_instance_keys WHERE kek_id <> 'kek-2' AND shredded_at IS NULL;
-   ```
-
-4. Den alten Schlüssel erst nach der Aufbewahrungsfrist der Datenbanksicherungen entfernen. Eine ältere Sicherung enthält Datenschlüssel, die nur der alte Schlüssel öffnet.
+Neuen Schlüssel links eintragen (`WORKFLOW_ENCRYPTION_KEY=kek-2:<neu>,kek-1:<alt>`), `docker compose up -d io-workflow-service`, auf `Key 'kek-1': no data keys left` im Log warten, dann `kek-1` entfernen. Die Einzelheiten stehen unter [Schlüssel rotieren](./schluesselrotation.md).
 
 Gelangt ein Schlüssel nach außen, genügt die Rotation nicht: Mit dem alten Schlüssel und einer alten Sicherung lassen sich die Datenschlüssel darin öffnen. Ein Neuverschlüsseln aller Werte ist noch nicht automatisiert (IO3-3811).
 
@@ -67,14 +47,10 @@ Gelangt ein Schlüssel nach außen, genügt die Rotation nicht: Mit dem alten Sc
 
 Der Hauptschlüssel `TRANSCRIPTION_ENCRYPTION_KEY` gilt für Transkriptionsprofile mit der Verschlüsselungsrichtlinie `local`. Dann verschlüsselt der Dienst Audio, Abschnitte und Transkript jedes Auftrags im S3-Speicher mit einem eigenen Auftragsschlüssel, den der Hauptschlüssel einwickelt.
 
-- **Format:** Base64 von genau 32 Byte. Ein leerer oder fehlerhafter Wert verhindert den Start.
-- **Nie ändern oder entfernen:** Ohne ihn sind alle damit verschlüsselten Aufträge unlesbar. Er gehört in die Sicherung der Secrets.
+- **Format:** Schlüsselring `2:<Base64>,1:<Base64>`, jeder Eintrag mit Id und Base64 von genau 32 Byte. Ein leerer oder fehlerhafter Wert verhindert den Start.
+- **Nie einfach ersetzen oder entfernen:** Ohne ihn sind alle damit verschlüsselten Aufträge unlesbar. Er gehört in die Sicherung der Secrets.
 
-**Rotation:** In zwei Schritten wie beim Workflow Service. Erst die Zeile `SERVICE__ENCRYPTION__MASTERKEYS__2` beim `io-ai-transcription-service` einkommentieren, `TRANSCRIPTION_ENCRYPTION_KEY_2` in `io3/.env` setzen und den Dienst neu starten. Danach `TRANSCRIPTION_ENCRYPTION_ACTIVE_KEY_ID=2` setzen und erneut neu starten. Den alten Schlüssel erst entfernen, wenn diese Abfrage 0 ergibt (ein Werkzeug zum Neueinwickeln gibt es nicht; Aufträge ohne Höchstdauer halten den alten Schlüssel, bis sie gelöscht werden):
-
-```sql
-SELECT count(*) FROM content_keys WHERE master_key_id = '1';
-```
+**Rotation:** Neuen Schlüssel links eintragen (`TRANSCRIPTION_ENCRYPTION_KEY=2:<neu>,1:<alt>`) und den Dienst neu starten. Er wickelt die vorhandenen Auftragsschlüssel einmal nach dem Start mit dem neuen Hauptschlüssel neu ein und meldet `Master key '1': no job keys left`; danach `1` entfernen. Einzelheiten unter [Schlüssel rotieren](./schluesselrotation.md).
 
 **Pseudonym-Schlüssel:** `TRANSCRIPTION_AUDIT_PSEUDONYM_KEY` macht aus jedem Benutzer im Audit ein gleichbleibendes Pseudonym wie „Person 3F9A2C1B“. Ohne Wert erscheinen alle Benutzer nur als „Person“. Mindestens 32 Byte als Base64; ein neuer Wert gibt allen Benutzern neue Pseudonyme, Daten gehen dabei nicht verloren.
 
@@ -105,8 +81,8 @@ Häufige Fehlercodes im Auftrag (`last_error`) oder im Regel-Audit:
 
 ## Update einer bestehenden Installation
 
-1. In `io3/.env` die neuen Variablen aus `io3/.env.example` ergänzen: `WORKFLOW_ENCRYPTION_KEY`, `WORKFLOW_ENCRYPTION_KEY_ID=kek-1`, `TRANSCRIPTION_ENCRYPTION_KEY`, optional `TRANSCRIPTION_AUDIT_PSEUDONYM_KEY`, `WORKFLOW_AI_JOBS_ENABLED` und `WORKFLOW_REPORT_JOBS_ENABLED`. Die Schlüssel mit `openssl rand -base64 32` erzeugen und sicher ablegen.
-2. Lief der AI Transcription Service schon mit einem eigenen Hauptschlüssel (`SERVICE__ENCRYPTION__MASTERKEYS__1` aus einer eigenen Override-Datei), genau diesen Wert als `TRANSCRIPTION_ENCRYPTION_KEY` eintragen.
+1. In `io3/.env` die neuen Variablen aus `io3/.env.example` ergänzen: `WORKFLOW_ENCRYPTION_KEY=kek-1:<schlüssel>`, `TRANSCRIPTION_ENCRYPTION_KEY=1:<schlüssel>`, optional `TRANSCRIPTION_AUDIT_PSEUDONYM_KEY`, `WORKFLOW_AI_JOBS_ENABLED` und `WORKFLOW_REPORT_JOBS_ENABLED`. Die Schlüssel mit `openssl rand -base64 32` erzeugen und sicher ablegen.
+2. Lief der AI Transcription Service schon mit einem eigenen Hauptschlüssel (`SERVICE__ENCRYPTION__MASTERKEYS__1` aus einer eigenen Override-Datei), genau diesen Wert als `TRANSCRIPTION_ENCRYPTION_KEY=1:<wert>` eintragen. Eine `.env`, die schon `WORKFLOW_ENCRYPTION_KEY_ID` oder Schlüssel ohne Id enthält, stellt `./setup.sh --migrate-keyring` um.
 3. Dienste aktualisieren: `docker compose pull && docker compose up -d` im Verzeichnis `io3`.
 4. Prüfen: `docker compose logs io-workflow-service | grep -i "key ring"` zeigt „Encryption key ring: 1 key(s), active key kek-1“.
 

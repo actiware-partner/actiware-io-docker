@@ -4,12 +4,18 @@ title: Preview (Unreleased)
 
 # Preview (Unreleased)
 
-_Stand: 03.12.2026_
+_Stand: 04.12.2026_
 
 Diese Seite sammelt alle Änderungen seit dem letzten Release (`release-3.0`) bis zum aktuellen Stand.
 Beim nächsten Release wird der Inhalt in die versionierte Release-Note übernommen.
 
 ## Vor dem Update unbedingt lesen
+
+> ⚠️ **Vor dem Update `./setup.sh --migrate-keyring` ausführen (IO3-4355):** `WORKFLOW_ENCRYPTION_KEY` und
+> `TRANSCRIPTION_ENCRYPTION_KEY` sind jetzt Schlüsselringe mit Id (`kek-1:<schlüssel>`, `1:<schlüssel>`) und gehen als
+> `SERVICE__ENCRYPTION__KEYRING` an Workflow Service und AI Transcription Service. Das Skript stellt eine bestehende
+> `io3/.env` um, sichert sie vorher und entfernt `WORKFLOW_ENCRYPTION_KEY_ID`, `WORKFLOW_ENCRYPTION_ACTIVE_KEY_ID`,
+> `TRANSCRIPTION_ENCRYPTION_ACTIVE_KEY_ID` und die `*_KEY_2`-Variablen. **Ohne Umstellung starten beide Dienste nicht.**
 
 > ⚠️ **Breaking Change, Anmeldung kann ausfallen (IO3-4004):** BFF Client, Project Service und Identity Service
 > beantworten Anfragen aus dem Browser nur noch für bekannte Herkünfte der Programme. Fehlt eine Herkunft, kann sich in
@@ -20,6 +26,13 @@ Beim nächsten Release wird der Inhalt in die versionierte Release-Note übernom
 > eigene Domain, Kubernetes) stehen unter „Herkünfte der Clients (CORS)“.
 
 ## Sicherheitshinweise
+
+> ⚠️ **Sicherheitsrelevant: Schlüsselrotation (Epic IO3-4348, IO3-4355):** Die fünf Schlüssel der Datenbank-Verschlüsselung
+> (`ENCRYPTION_KEY`, `VAULT_ENCRYPTION_KEY`, `IDENTITY_ENCRYPTION_KEY`, `WORKFLOW_ENCRYPTION_KEY`, `TRANSCRIPTION_ENCRYPTION_KEY`)
+> sind Schlüsselringe `k2:<neu>,k1:<alt>`: der erste Eintrag verschlüsselt, die übrigen entschlüsseln nur noch. Nach dem Start
+> verschlüsseln die Dienste alles neu, was an einem alten Schlüssel hängt, und melden im Log, wann er entfernt werden darf.
+> `ENCRYPTION_KEY`, `VAULT_ENCRYPTION_KEY` und `IDENTITY_ENCRYPTION_KEY` funktionieren als einzelner Schlüssel ohne Id
+> unverändert weiter. Neue Installationen bekommen von `setup.sh` Einträge mit Id. Ablauf: [Schlüssel rotieren](../administration/schluesselrotation.md).
 
 > ⚠️ **Sicherheitsrelevant:** Der Identity Service prüft Anmelde-Rücksprungadressen. Die Vorlage trägt die Adressen von Designer, Web-Client, Integration-Client und Desktop ein, unbekannte Adressen werden standardmäßig abgelehnt (`REDIRECT_URI_CHECK=enforce`). Zusätzliche Adressen, etwa die der Edge-Sidebar, gehören in `ADDITIONAL_REDIRECT_URIS` (IO3-2571). (#2)
 
@@ -108,5 +121,5 @@ Dieses Preview ersetzt die Docker-Umgebung von ACTIWARE.IO 3 vollständig. Ein U
 - **Modul-Secret am Vault:** Bestehende `.env` braucht keine Änderung, `MODULE_SHARED_SECRET` ist schon Pflicht. Nach dem Update den Vault neu starten (`docker compose up -d io-vault-service`). Installationen ohne diese Vorlage setzen am Vault `SERVICE__MODULEGRPC__SHAREDSECRET` von Hand, mit demselben Wert wie Project Service und Module.
 - **Identity-Schlüssel:** Bestehende Installationen tragen `IDENTITY_ENCRYPTION_KEY` (nicht leer, keine Mindestlänge; empfohlen ist ein langer, zufälliger Wert, z. B. `openssl rand -hex 32`) vor dem ersten Start des neuen Identity Service in `io3/.env` ein, sonst startet er nicht. Lief er schon ohne eigenen Schlüssel, hat er den `ENCRYPTION_KEY` verwendet; dann diesen Wert eintragen. Danach nicht mehr ändern.
 - **Vault-Schlüssel:** Bestehende Installationen lassen `VAULT_ENCRYPTION_KEY` leer, der Vault verwendet dann weiter den `ENCRYPTION_KEY`. Seine gespeicherten Zugangsdaten sind mit diesem Schlüssel verschlüsselt; ein neuer Wert machte sie unlesbar.
-- **Verschlüsselung sensibler Workflows und AI Transcription:** Vor dem Update `WORKFLOW_ENCRYPTION_KEY`, `WORKFLOW_ENCRYPTION_KEY_ID=kek-1` und `TRANSCRIPTION_ENCRYPTION_KEY` in `io3/.env` setzen (je `openssl rand -base64 32`). Ohne gültigen Schlüssel starten Workflow Service und AI Transcription Service nicht. Wer die KI-Aufträge noch nicht nutzen will, setzt `WORKFLOW_AI_JOBS_ENABLED=false`. Siehe „Verschlüsselung und KI-Aufträge“.
+- **Verschlüsselung sensibler Workflows und AI Transcription:** Vor dem Update `WORKFLOW_ENCRYPTION_KEY=kek-1:<schlüssel>` und `TRANSCRIPTION_ENCRYPTION_KEY=1:<schlüssel>` in `io3/.env` setzen (je `openssl rand -base64 32`, Format seit IO3-4355; ältere Einträge stellt `./setup.sh --migrate-keyring` um). Ohne gültigen Schlüssel starten Workflow Service und AI Transcription Service nicht. Wer die KI-Aufträge noch nicht nutzen will, setzt `WORKFLOW_AI_JOBS_ENABLED=false`. Siehe „Verschlüsselung und KI-Aufträge“.
 - **Modul-Abhängigkeiten:** Bestehende `.env`-Dateien brauchen keine Änderung, ohne die Zeile `MODULE_DEPENDENCY_ENABLED` bleibt die Laufzeit aus. Vor dem Einschalten alle Dienste auf einen Stand mit Modul-Abhängigkeiten bringen. Die Migration des SDK Service leert beim Ausrollen die Modul-Konfiguration (`module_config`), deshalb jedes Projekt in jeder Solution neu veröffentlichen, bevor Sie den Schalter setzen. Siehe „Modul-Abhängigkeiten zur Laufzeit“.

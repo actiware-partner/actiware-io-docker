@@ -53,12 +53,11 @@ Datei: `io3/.env`
 |---|---|---|
 | `SHARED_SECRET` | ✅ | Shared Secret für interne Service-to-Service-Kommunikation — 32 Zeichen HEX |
 | `MODULE_SHARED_SECRET` | ✅ | Modul-Secret: Die Dienste senden es bei jedem Modulaufruf, die Module prüfen es — 64 Zeichen HEX, ungleich `SHARED_SECRET`. Siehe [Modul-Secret](#modul-secret) |
-| `ENCRYPTION_KEY` | ✅ | Schlüssel für Datenverschlüsselung at rest — 32 Zeichen HEX. Mit ihm verschlüsseln die Services auch die Sicherheitsdaten, die sie dem Vault senden |
-| `VAULT_ENCRYPTION_KEY` | ➖ | Eigener Schlüssel des Vault für seine gespeicherten Zugangsdaten — 32 Zeichen HEX. Leer: `ENCRYPTION_KEY` |
-| `IDENTITY_ENCRYPTION_KEY` | ✅ | Eigener Schlüssel des Identity Service für seine gespeicherten Secrets und Signaturschlüssel — `setup.sh` erzeugt 64 Zeichen HEX. Keine Mindestlänge, darf nicht leer sein; empfohlen ist ein langer, zufälliger Wert. Kein Rückfall auf `ENCRYPTION_KEY`: Ohne ihn startet der Identity Service nicht |
-| `WORKFLOW_ENCRYPTION_KEY` | ✅ | Hauptschlüssel des Workflow Service für die Daten sensibler Workflows — Base64 von 32 Byte (`openssl rand -base64 32`), ungleich `SHARED_SECRET`. Ohne ihn startet der Workflow Service nicht. Siehe [Verschlüsselung und KI-Aufträge](./verschluesselung-und-ki-auftraege.md) |
-| `WORKFLOW_ENCRYPTION_KEY_ID` | ➖ | Name des Workflow-Schlüssels im Schlüsselring — Default: `kek-1` |
-| `TRANSCRIPTION_ENCRYPTION_KEY` | ✅ | Hauptschlüssel des AI Transcription Service für Profile mit der Verschlüsselungsrichtlinie `local` — Base64 von 32 Byte. Ohne ihn startet der Dienst nicht |
+| `ENCRYPTION_KEY` | ✅ | Schlüsselring für Datenverschlüsselung at rest — `setup.sh` erzeugt `k1:` + 32 Zeichen HEX. Mit ihm verschlüsseln die Services auch die Sicherheitsdaten, die sie dem Vault senden. Siehe [Schlüssel rotieren](./schluesselrotation.md) |
+| `VAULT_ENCRYPTION_KEY` | ➖ | Eigener Schlüsselring des Vault für seine gespeicherten Zugangsdaten — `k1:` + 32 Zeichen HEX. Leer: `ENCRYPTION_KEY` |
+| `IDENTITY_ENCRYPTION_KEY` | ✅ | Eigener Schlüsselring des Identity Service für seine gespeicherten Secrets und Signaturschlüssel — `setup.sh` erzeugt `k1:` + 64 Zeichen HEX. Keine Mindestlänge, darf nicht leer sein; empfohlen ist ein langer, zufälliger Wert. Kein Rückfall auf `ENCRYPTION_KEY`: Ohne ihn startet der Identity Service nicht |
+| `WORKFLOW_ENCRYPTION_KEY` | ✅ | Schlüsselring des Workflow Service für die Daten sensibler Workflows — `kek-1:` + Base64 von 32 Byte (`openssl rand -base64 32`), jeder Eintrag mit Id, kein Schlüssel gleich `SHARED_SECRET`. Ohne ihn startet der Workflow Service nicht. Siehe [Verschlüsselung und KI-Aufträge](./verschluesselung-und-ki-auftraege.md) |
+| `TRANSCRIPTION_ENCRYPTION_KEY` | ✅ | Schlüsselring des AI Transcription Service für Profile mit der Verschlüsselungsrichtlinie `local` — `1:` + Base64 von 32 Byte, jeder Eintrag mit Id. Ohne ihn startet der Dienst nicht |
 | `TRANSCRIPTION_AUDIT_PSEUDONYM_KEY` | ➖ | Schlüssel für die Pseudonyme der Benutzer im Audit der AI Transcription — mindestens 32 Byte als Base64. Leer: alle Benutzer erscheinen als „Person“ |
 | `CLIENT_SECRET` | ✅ | OAuth2 Client-Secret für inter-Service-Authentifizierung |
 | `CLIENT_ID` | ➖ | OAuth2 Client-ID — Default: `IoClient` |
@@ -81,9 +80,9 @@ Dienste rufen Module nur mit dem Modul-Secret auf (`authorization: Bearer <MODUL
 - **Ändern (Rotation):** Neuen Wert in `io3/.env` eintragen, danach Dienste und Module neu starten (`docker compose up -d` im Verzeichnis `io3` und in jedem Override). Bis alle neu gestartet sind, scheitern Modulaufrufe.
 
 > [!WARNING]
-> `ENCRYPTION_KEY`, `VAULT_ENCRYPTION_KEY`, `IDENTITY_ENCRYPTION_KEY`, `WORKFLOW_ENCRYPTION_KEY` und `TRANSCRIPTION_ENCRYPTION_KEY` nach der Inbetriebnahme nicht mehr ändern. Workflow- und Transcription-Schlüssel wechseln nur über die Rotation, siehe [Verschlüsselung und KI-Aufträge](./verschluesselung-und-ki-auftraege.md). Bestehende Installationen lassen `VAULT_ENCRYPTION_KEY` leer: Der Vault hat seine Zugangsdaten bisher mit dem `ENCRYPTION_KEY` verschlüsselt, mit einem neuen Wert wären sie nicht mehr lesbar.
+> `ENCRYPTION_KEY`, `VAULT_ENCRYPTION_KEY`, `IDENTITY_ENCRYPTION_KEY`, `WORKFLOW_ENCRYPTION_KEY` und `TRANSCRIPTION_ENCRYPTION_KEY` nach der Inbetriebnahme nie einfach ersetzen, sondern nur per Rotation wechseln: neuen Schlüssel links in den Ring, neu starten, auf die Meldung im Log warten, alten entfernen. Siehe [Schlüssel rotieren](./schluesselrotation.md). Bestehende Installationen lassen `VAULT_ENCRYPTION_KEY` leer: Der Vault hat seine Zugangsdaten bisher mit dem `ENCRYPTION_KEY` verschlüsselt, mit einem neuen Wert wären sie nicht mehr lesbar.
 >
-> `IDENTITY_ENCRYPTION_KEY` setzt eine bestehende Installation einmal, und zwar vor dem ersten Start eines Identity Service mit IO3-3489: Dieser Start stellt die gespeicherten Secrets auf den Schlüssel um. Lief ein Identity Service mit IO3-3489 schon ohne eigenen Schlüssel, hat er den `ENCRYPTION_KEY` verwendet; dann diesen Wert eintragen. Danach gilt dasselbe wie für die anderen Schlüssel: Mit einem neuen Wert startet der Identity Service zwar, kann aber keine Tokens mehr ausstellen, und Anmeldungen schlagen fehl.
+> `IDENTITY_ENCRYPTION_KEY` setzt eine bestehende Installation einmal, und zwar vor dem ersten Start eines Identity Service mit IO3-3489: Dieser Start stellt die gespeicherten Secrets auf den Schlüssel um. Lief ein Identity Service mit IO3-3489 schon ohne eigenen Schlüssel, hat er den `ENCRYPTION_KEY` verwendet; dann diesen Wert eintragen. Danach gilt dasselbe wie für die anderen Schlüssel: Mit einem ersetzten Wert startet der Identity Service zwar, kann aber keine Tokens mehr ausstellen, und Anmeldungen schlagen fehl. Gewechselt wird nur per Rotation.
 
 ### Standard-Admin-Zugang
 
