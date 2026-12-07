@@ -28,6 +28,11 @@ services:
 
     group_add: &runhttps
       - 3000
+    environment:
+      # Connections between services check the server certificate against the system and this CA (IO3-3497).
+      SERVICE__TRANSPORT__CA_CERTIFICATE: "/aw/CAs/ca.crt"
+      # Plain http between services outside Development only with this switch; set TRANSPORT_ALLOW_PLAIN_HTTP=true with INSTANCE_HTTP_TYPE=http.
+      SERVICE__TRANSPORT__ALLOW_PLAIN_HTTP: "${TRANSPORT_ALLOW_PLAIN_HTTP:-false}"
     tmpfs:
       - /certs
     volumes: &ownCerts
