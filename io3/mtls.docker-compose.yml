@@ -1,0 +1,73 @@
+# mTLS zwischen den io3-Diensten (IO3-3661, Stufe 1).
+#
+# Stufe 1: Vault nimmt Dienstaufrufe per Client-Zertifikat an, Project und Integration Flow rufen Vault mit ihrem
+# Dienstzertifikat. Alle anderen Dienste bleiben beim Shared Secret.
+#
+# Einschalten (siehe docs/administration/mtls-dienste.md):
+#   1. ./create-service-certificates.sh            Dienstzertifikate erzeugen
+#   2. in io3/.env: COMPOSE_FILE=docker-compose.yml:mtls.docker-compose.yml
+#                   SERVICE_AUTH_MODE=Both          erst Both, danach ClientCertificate
+#   3. docker compose up -d
+#
+# Die Datei ergänzt nur die drei Dienste; ohne sie bleibt alles beim Shared Secret.
+
+x-serviceCertificate: &serviceCertificate
+  type: bind
+  bind:
+    create_host_path: false
+
+services:
+  io-vault-service:
+    environment:
+      # SharedSecret | Both | ClientCertificate. Both nimmt beides an und ist für die Umstellung gedacht.
+      SERVICE__SERVICE_AUTH__MODE: "${SERVICE_AUTH_MODE:-Both}"
+      # Nur Zertifikate dieser ausstellenden CA(s) gelten als Dienstausweis, nie die ganze Root.
+      SERVICE__SERVICE_AUTH__CA_CERTIFICATE: "/aw/CAs/service-ca.crt"
+      # Gesperrte Dienstzertifikate: Seriennummern oder Fingerabdrücke, kommagetrennt.
+      SERVICE__SERVICE_AUTH__REVOKED: "${SERVICE_AUTH_REVOKED:-}"
+      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
+      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
+    volumes:
+      - <<: *serviceCertificate
+        source: ${SERVICE_AUTH_CA_CRT:-/aw/CAs/service-ca.crt}
+        target: /aw/CAs/service-ca.crt
+        read_only: true
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/VaultService.crt
+        target: /certs/service/service.crt
+        read_only: true
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/VaultService.key
+        target: /certs/service/service.key
+        read_only: true
+
+  io-project-service:
+    environment:
+      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
+      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
+      # Im Modus ClientCertificate VAULT_SHARED_SECRET_FOR_CALLERS= (leer) setzen: dann geht kein Secret mehr an Vault.
+      SERVICE__ENDPOINTS__VAULTSERVICE__SHAREDSECRET: "${VAULT_SHARED_SECRET_FOR_CALLERS-${SHARED_SECRET}}"
+    volumes:
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ProjectService.crt
+        target: /certs/service/service.crt
+        read_only: true
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ProjectService.key
+        target: /certs/service/service.key
+        read_only: true
+
+  io-integration-flow-service:
+    environment:
+      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
+      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
+      SERVICE__ENDPOINTS__VAULTSERVICE__SHAREDSECRET: "${VAULT_SHARED_SECRET_FOR_CALLERS-${SHARED_SECRET}}"
+    volumes:
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IntegrationFlow.crt
+        target: /certs/service/service.crt
+        read_only: true
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IntegrationFlow.key
+        target: /certs/service/service.key
+        read_only: true

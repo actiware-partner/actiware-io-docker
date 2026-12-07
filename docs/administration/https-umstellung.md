@@ -164,3 +164,7 @@ docker compose up -d
 ---
 
 Weitere Hinweise zur Konfiguration: [administratoren-doku.md](./administratoren-doku.md)
+
+### Dienstzertifikate (mTLS)
+
+Statt mit dem Shared Secret können sich Dienste untereinander mit einem eigenen Client-Zertifikat ausweisen. Diese Dienstzertifikate sind unabhängig vom Serverzertifikat oben. Einrichtung und Skript: [mTLS zwischen den Diensten](./mtls-dienste.md).

@@ -45,6 +45,7 @@ Die vollständige Schritt-für-Schritt-Anleitung mit allen Variablen, Zertifikat
   - Empfehlungen zur Passwortsicherheit
 
 - [HTTPS-Konfiguration](./https-umstellung.md)
+- [mTLS zwischen den Diensten](./mtls-dienste.md)
   - Zertifikatserstellung mit OpenSSL (selbstsigniert oder CA-basiert)
   - Korrekte Ablage der Zertifikatsdateien auf dem Host
   - Einbindung in io-backend und io3
