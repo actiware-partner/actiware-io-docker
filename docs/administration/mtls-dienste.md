@@ -8,7 +8,7 @@ Die io3-Dienste weisen sich untereinander standardmäßig mit einem gemeinsamen 
 
 > **Stand (Stufe 2):** Alle Dienste nehmen Dienstaufrufe per Zertifikat an und rufen andere Dienste mit ihrem eigenen Dienstzertifikat auf. Voraussetzung sind Images aller Dienste mit diesem Stand. Laufen noch ältere Images, nur **`Both`** verwenden.
 >
-> Die Module (`io-module-*`) haben kein Dienstzertifikat; mTLS für Module ist eine spätere Ausbaustufe. Ihr einziger Aufruf bei den Diensten ist das Hochladen des Modulpakets an den Project Service beim Start. Dafür senden sie mit `mtls.docker-compose.yml` das Modul-Secret (`MODULE_SHARED_SECRET`), das Project auf dieser Route auch im Modus `ClientCertificate` annimmt. Die Kanäle zwischen Diensten und Modulen nutzen ohnehin das Modul-Secret.
+> Die Module (`io-module-*`) haben kein Dienstzertifikat; mTLS für Module ist eine spätere Ausbaustufe. Ihr einziger Aufruf bei den Diensten ist das Hochladen des Modulpakets an den Project Service beim Start. Dafür senden sie mit `mtls.docker-compose.yml` das Modul-Secret (`MODULE_SHARED_SECRET`), das Project auf dieser Route auch im Modus `ClientCertificate` annimmt. Die Kanäle zwischen Diensten und Modulen nutzen ohnehin das Modul-Secret. Das Plattform-Secret bekommen die Module in dieser Variante nicht mehr.
 
 ---
 

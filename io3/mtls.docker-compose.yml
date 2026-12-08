@@ -269,9 +269,12 @@ services:
   # Module haben (noch) kein Dienstzertifikat. Ihr einziger Aufruf beim Project Service ist das Hochladen des Modulpakets
   # beim Start (PUT api/v3/modules). Dafür senden sie das Modul-Secret statt des Plattform-Secrets; Project nimmt es nur
   # auf dieser Route an, auch im Modus ClientCertificate. Das Plattform-Secret bleibt damit im Zertifikats-Modus draußen.
+  # Das Plattform-Secret bekommen die Module in der mTLS-Variante nicht mehr: Identity rufen sie nicht auf, und beim Start
+  # genügt die Identity-Adresse ohne Secret.
   io-module-core:
     environment: &moduleUploadEnv
       SERVICE__ENDPOINTS__PROJECTSERVICE__SHAREDSECRET: "${MODULE_SHARED_SECRET}"
+      SERVICE__ENDPOINTS__IDENTITYSERVICE__SHAREDSECRET: ""
 
   io-module-output-manager:
     environment: *moduleUploadEnv
