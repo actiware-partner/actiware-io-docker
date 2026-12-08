@@ -1,4 +1,4 @@
-# mTLS zwischen den io3-Diensten (IO3-3661, Stufe 2): alle Dienste.
+# mTLS zwischen den io3-Diensten.
 #
 # Jeder Dienst weist sich bei anderen Diensten mit seinem Dienstzertifikat aus und nimmt Dienstaufrufe per Zertifikat an.
 # Identity, Project und BFF bedienen Browser: Ihr öffentlicher Port fordert nie ein Zertifikat an. Für Dienstaufrufe
@@ -9,7 +9,7 @@
 # Einschalten (siehe docs/administration/mtls-dienste.md):
 #   1. ./create-service-certificates.sh            Dienstzertifikate für alle Dienste erzeugen
 #   2. in io3/.env: COMPOSE_FILE=docker-compose.yml:mtls.docker-compose.yml
-#                   SERVICE_AUTH_MODE=Both          erst alle Images auf dem Stand von Stufe 2, dann ClientCertificate
+#                   SERVICE_AUTH_MODE=Both          erst alle Images mit mTLS-Unterstützung, dann ClientCertificate
 #   3. docker compose up -d
 #
 # Setzt https zwischen den Diensten voraus (INSTANCE_HTTP_TYPE=https). Das Shared Secret bleibt gesetzt und wird weiter
@@ -50,8 +50,8 @@ x-serviceAuthEnv: &serviceAuthEnv
 x-internalProjectEnv: &internalProjectEnv
   SERVICE__ENDPOINTS__PROJECTSERVICE__URL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}002"
 
-# Für alle Dienste außer Identity, Project und BFF: Dienstaufrufe an Identity (Delegation, Einstellungen, Verwaltung über das
-# Identity-SDK) gehen über den internen Port. JWKS bleibt anonym abrufbar, eine Issuer-Prüfung gegen diese URL gibt es nicht.
+# Für alle Dienste außer Identity, Project und BFF: Dienstaufrufe an Identity (Delegation, Einstellungen, Verwaltung) gehen
+# über den internen Port. JWKS bleibt anonym abrufbar, eine Issuer-Prüfung gegen diese URL gibt es nicht.
 # Project und BFF behalten die öffentliche URL, weil sie Browser zur Anmeldung dorthin schicken; sie nutzen für Dienstaufrufe GRPCURL.
 x-internalIdentityUrlEnv: &internalIdentityUrlEnv
   SERVICE__ENDPOINTS__IDENTITYSERVICE__URL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}001"

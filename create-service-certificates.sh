@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# ACTIWARE.IO - Dienstzertifikate für mTLS zwischen den io3-Diensten (IO3-3661)
+# ACTIWARE.IO - Dienstzertifikate für mTLS zwischen den io3-Diensten
 #
 # Erstellt pro Dienst ein Client-Zertifikat mit
 #   - EKU clientAuth

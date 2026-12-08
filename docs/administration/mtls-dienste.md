@@ -6,9 +6,9 @@ title: mTLS zwischen den Diensten
 
 Die io3-Dienste weisen sich untereinander standardmäßig mit einem gemeinsamen Shared Secret aus. Alternativ zeigt jeder Dienst ein eigenes Client-Zertifikat vor (mTLS). Der empfangende Dienst erkennt den Aufrufer dann am Zertifikat, und ein abgegriffenes Secret genügt nicht mehr.
 
-> **Stand (Stufe 2):** Alle Dienste nehmen Dienstaufrufe per Zertifikat an und rufen andere Dienste mit ihrem eigenen Dienstzertifikat auf. Voraussetzung sind Images aller Dienste mit diesem Stand. Laufen noch ältere Images, nur **`Both`** verwenden.
+> **Voraussetzung:** Alle Dienste laufen mit Images, die mTLS unterstützen. Laufen noch ältere Images, nur **`Both`** verwenden.
 >
-> Die Module (`io-module-*`) haben kein Dienstzertifikat; mTLS für Module ist eine spätere Ausbaustufe. Ihr einziger Aufruf bei den Diensten ist das Hochladen des Modulpakets an den Project Service beim Start. Dafür senden sie mit `mtls.docker-compose.yml` das Modul-Secret (`MODULE_SHARED_SECRET`), das Project auf dieser Route auch im Modus `ClientCertificate` annimmt. Die Kanäle zwischen Diensten und Modulen nutzen ohnehin das Modul-Secret. Das Plattform-Secret bekommen die Module in dieser Variante nicht mehr.
+> Die Module (`io-module-*`) haben kein Dienstzertifikat. Ihr einziger Aufruf bei den Diensten ist das Hochladen des Modulpakets an den Project Service beim Start. Dafür senden sie mit `mtls.docker-compose.yml` das Modul-Secret (`MODULE_SHARED_SECRET`), das Project auf dieser Route auch im Modus `ClientCertificate` annimmt. Die Kanäle zwischen Diensten und Modulen nutzen ohnehin das Modul-Secret. Das Plattform-Secret bekommen die Module in dieser Variante nicht.
 
 ---
 
@@ -16,7 +16,7 @@ Die io3-Dienste weisen sich untereinander standardmäßig mit einem gemeinsamen 
 
 | `SERVICE_AUTH_MODE` | Dienste nehmen an | Wofür |
 |---|---|---|
-| `SharedSecret` | nur das Shared Secret | Standard, Verhalten wie bisher |
+| `SharedSecret` | nur das Shared Secret | Standard |
 | `Both` | Shared Secret oder Dienstzertifikat | Umstellung: erst alle Dienste mit Zertifikat ausstatten |
 | `ClientCertificate` | nur ein Dienstzertifikat | Zielzustand, sobald alle Dienste ein Zertifikat vorzeigen |
 
@@ -53,8 +53,6 @@ Ein Dienstzertifikat gilt nur, wenn
 | `io-lookup-service` | `LookupService` |
 | `io-ocr-service` | `OcrService` |
 | `io-ai-transcription-service` | `AiTranscriptionService` |
-
-Aus Stufe 1 gibt es noch Zertifikate mit dem Namen `IntegrationFlow`. Der Integration Flow braucht ein neues Zertifikat mit `IntegrationFlowService`; das alte Verzeichnis `IntegrationFlow/` kann danach weg.
 
 ---
 
@@ -112,7 +110,7 @@ Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht di
 
 ## 4. Umstellen
 
-1. **Images:** Alle Dienste auf einen Stand mit mTLS-Unterstützung (Stufe 2) bringen und wie gewohnt starten.
+1. **Images:** Alle Dienste auf Images mit mTLS-Unterstützung bringen und wie gewohnt starten.
 2. **Zertifikate:** `sudo ./create-service-certificates.sh` (siehe oben).
 3. **`Both` einschalten**, in `io3/.env`:
 
@@ -136,7 +134,7 @@ Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht di
    cd io3 && docker compose up -d
    ```
 
-**Shared Secret:** `SHARED_SECRET` bleibt in `io3/.env` gesetzt. Die Dienste senden es weiter mit, es schadet nicht: Im Modus `ClientCertificate` entscheidet allein das Zertifikat, ein Secret ohne Zertifikat wird abgelehnt. Die Module brauchen es nicht mehr für den Project Service (Upload mit dem Modul-Secret, siehe oben). Die Variable `VAULT_SHARED_SECRET_FOR_CALLERS` aus Stufe 1 entfällt und kann aus `io3/.env` gelöscht werden.
+**Shared Secret:** `SHARED_SECRET` bleibt in `io3/.env` gesetzt. Die Dienste senden es weiter mit, es schadet nicht: Im Modus `ClientCertificate` entscheidet allein das Zertifikat, ein Secret ohne Zertifikat wird abgelehnt. Die Module brauchen es nicht für den Project Service (Upload mit dem Modul-Secret, siehe oben).
 
 **Zurück:** `SERVICE_AUTH_MODE=SharedSecret` setzen oder `mtls.docker-compose.yml` wieder aus `COMPOSE_FILE` nehmen, danach `docker compose up -d`.
 
