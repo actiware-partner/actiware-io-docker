@@ -265,3 +265,19 @@ services:
       - <<: *serviceCertificate
         source: ${SERVICE_CERT_DIR:-/aw/certs/services}/AiTranscriptionService
         target: /certs/service
+
+  # Module haben (noch) kein Dienstzertifikat. Ihr einziger Aufruf beim Project Service ist das Hochladen des Modulpakets
+  # beim Start (POST api/v3/modules). Dafür senden sie das Modul-Secret statt des Plattform-Secrets; Project nimmt es nur
+  # auf dieser Route an, auch im Modus ClientCertificate. Das Plattform-Secret bleibt damit im Zertifikats-Modus draußen.
+  io-module-core:
+    environment: &moduleUploadEnv
+      SERVICE__ENDPOINTS__PROJECTSERVICE__SHAREDSECRET: "${MODULE_SHARED_SECRET}"
+
+  io-module-output-manager:
+    environment: *moduleUploadEnv
+
+  io-module-barcode:
+    environment: *moduleUploadEnv
+
+  io-module-pdf-processor:
+    environment: *moduleUploadEnv

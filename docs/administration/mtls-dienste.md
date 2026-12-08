@@ -8,7 +8,7 @@ Die io3-Dienste weisen sich untereinander standardmäßig mit einem gemeinsamen 
 
 > **Stand (Stufe 2):** Alle Dienste nehmen Dienstaufrufe per Zertifikat an und rufen andere Dienste mit ihrem eigenen Dienstzertifikat auf. Voraussetzung sind Images aller Dienste mit diesem Stand. Laufen noch ältere Images, nur **`Both`** verwenden.
 >
-> Die Module (`io-module-*`) weisen sich weiter mit dem Shared Secret aus. mTLS für Module ist eine spätere Ausbaustufe.
+> Die Module (`io-module-*`) haben kein Dienstzertifikat; mTLS für Module ist eine spätere Ausbaustufe. Ihr einziger Aufruf bei den Diensten ist das Hochladen des Modulpakets an den Project Service beim Start. Dafür senden sie mit `mtls.docker-compose.yml` das Modul-Secret (`MODULE_SHARED_SECRET`), das Project auf dieser Route auch im Modus `ClientCertificate` annimmt. Die Kanäle zwischen Diensten und Modulen nutzen ohnehin das Modul-Secret.
 
 ---
 
@@ -70,7 +70,7 @@ Identity, Project und BFF bedienen Browser. Ihr öffentlicher Port fordert desha
 
 Die Ports folgen `INSTANCE_INTERNAL_PORT_PREFIX` (Vorgabe `31`). Bei mehreren Instanzen auf einem Host jeder Instanz ein eigenes Präfix geben, z. B. `41` neben `INSTANCE_PORT_PREFIX=40`. Browser brauchen die internen Ports nicht; eine Firewall kann sie auf die Docker-Hosts beschränken.
 
-Der Modus (`SERVICE_AUTH_MODE`) gilt bei den dreien nur auf dem internen Endpunkt. Im Modus `ClientCertificate` sind ihre Dienst-Routen nur noch dort erreichbar, auf dem öffentlichen Port antworten sie mit `404`. In `Both` bleiben sie dort zusätzlich mit dem Shared Secret erreichbar, damit Module und noch nicht umgestellte Aufrufer weiterlaufen. Die Dienste zeigen in `mtls.docker-compose.yml` auf die internen Ports:
+Der Modus (`SERVICE_AUTH_MODE`) gilt bei den dreien nur auf dem internen Endpunkt. Im Modus `ClientCertificate` sind ihre Dienst-Routen nur noch dort erreichbar, auf dem öffentlichen Port antworten sie mit `404`. In `Both` bleiben sie dort zusätzlich mit dem Shared Secret erreichbar, damit noch nicht umgestellte Aufrufer weiterlaufen. Die Dienste zeigen in `mtls.docker-compose.yml` auf die internen Ports:
 
 | Variable | Bei | Wert |
 |---|---|---|
@@ -136,7 +136,7 @@ Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht di
    cd io3 && docker compose up -d
    ```
 
-**Shared Secret:** `SHARED_SECRET` bleibt in `io3/.env` gesetzt. Die Dienste senden es weiter mit, es schadet nicht: Im Modus `ClientCertificate` entscheidet allein das Zertifikat, ein Secret ohne Zertifikat wird abgelehnt. Die Module brauchen es weiterhin. Die Variable `VAULT_SHARED_SECRET_FOR_CALLERS` aus Stufe 1 entfällt und kann aus `io3/.env` gelöscht werden.
+**Shared Secret:** `SHARED_SECRET` bleibt in `io3/.env` gesetzt. Die Dienste senden es weiter mit, es schadet nicht: Im Modus `ClientCertificate` entscheidet allein das Zertifikat, ein Secret ohne Zertifikat wird abgelehnt. Die Module brauchen es nicht mehr für den Project Service (Upload mit dem Modul-Secret, siehe oben). Die Variable `VAULT_SHARED_SECRET_FOR_CALLERS` aus Stufe 1 entfällt und kann aus `io3/.env` gelöscht werden.
 
 **Zurück:** `SERVICE_AUTH_MODE=SharedSecret` setzen oder `mtls.docker-compose.yml` wieder aus `COMPOSE_FILE` nehmen, danach `docker compose up -d`.
 
