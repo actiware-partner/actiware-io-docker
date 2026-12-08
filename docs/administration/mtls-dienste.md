@@ -66,7 +66,19 @@ Identity, Project und BFF bedienen Browser. Ihr öffentlicher Port fordert desha
 | Project | 30002 | 31002 | Einstellungen holen (alle Dienste) und weitere Dienst-Routen |
 | BFF Client | 30012 | 31012 | Einstellungen empfangen (Push vom Project Service) |
 
-Die Ports folgen `INSTANCE_INTERNAL_PORT_PREFIX` (Vorgabe `31`). Bei mehreren Instanzen auf einem Host jeder Instanz ein eigenes Präfix geben, z. B. `41` neben `INSTANCE_PORT_PREFIX=40`. Browser brauchen die internen Ports nicht; eine Firewall kann sie auf die Docker-Hosts beschränken.
+Die Ports folgen `INSTANCE_INTERNAL_PORT_PREFIX` (Vorgabe `31`). Bei mehreren Instanzen auf einem Host jeder Instanz ein eigenes Präfix geben, z. B. `41` neben `INSTANCE_PORT_PREFIX=40`.
+
+Wer die Ports selbst vergeben will, setzt sie einzeln in `io3/.env`:
+
+| Variable | Vorgabe |
+|---|---|
+| `IDENTITY_INTERNAL_PORT` | `<INSTANCE_INTERNAL_PORT_PREFIX>001` |
+| `PROJECT_INTERNAL_PORT` | `<INSTANCE_INTERNAL_PORT_PREFIX>002` |
+| `BFF_INTERNAL_PORT` | `<INSTANCE_INTERNAL_PORT_PREFIX>012` |
+
+Ein gesetzter Port gilt überall: als veröffentlichter Port und in den Adressen, die die anderen Dienste aufrufen. Die Ports müssen auf dem Host frei sein und sich zwischen Instanzen unterscheiden. Die Tabellen in diesem Abschnitt zeigen die Vorgaben.
+
+Browser brauchen die internen Ports nicht; eine Firewall kann sie auf die Docker-Hosts beschränken.
 
 Der Modus (`SERVICE_AUTH_MODE`) gilt bei den dreien nur auf dem internen Endpunkt. Im Modus `ClientCertificate` sind ihre Dienst-Routen nur noch dort erreichbar, auf dem öffentlichen Port antworten sie mit `404`. In `Both` bleiben sie dort zusätzlich mit dem Shared Secret erreichbar, damit noch nicht umgestellte Aufrufer weiterlaufen. Die Dienste zeigen in `mtls.docker-compose.yml` auf die internen Ports:
 

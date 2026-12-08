@@ -2,8 +2,9 @@
 #
 # Jeder Dienst weist sich bei anderen Diensten mit seinem Dienstzertifikat aus und nimmt Dienstaufrufe per Zertifikat an.
 # Identity, Project und BFF bedienen Browser: Ihr öffentlicher Port fordert nie ein Zertifikat an. Für Dienstaufrufe
-# bekommen sie einen zweiten Endpunkt "Internal" (Container-Port 8443, veröffentlicht unter INSTANCE_INTERNAL_PORT_PREFIX,
-# Vorgabe 31: 31001 Identity, 31002 Project, 31012 BFF). Die anderen Dienste rufen dort die Identity-gRPC-Verwaltung,
+# bekommen sie einen zweiten Endpunkt "Internal" (Container-Port 8443). Veröffentlicht wird er unter
+# IDENTITY_INTERNAL_PORT, PROJECT_INTERNAL_PORT und BFF_INTERNAL_PORT; ohne diese unter INSTANCE_INTERNAL_PORT_PREFIX
+# (Vorgabe 31): 31001 Identity, 31002 Project, 31012 BFF. Die anderen Dienste rufen dort die Identity-gRPC-Verwaltung,
 # den Project Service (Einstellungen holen) und der Project Service den BFF (Einstellungen senden).
 #
 # Einschalten (siehe docs/administration/mtls-dienste.md):
@@ -44,17 +45,17 @@ x-serviceAuthEnv: &serviceAuthEnv
   SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
   SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
   # Identity-gRPC (Berechtigungen registrieren, Lookup) über den internen Port.
-  SERVICE__ENDPOINTS__IDENTITYSERVICE__GRPCURL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}001"
+  SERVICE__ENDPOINTS__IDENTITYSERVICE__GRPCURL: "https://${EXTERNALADDRESS}:${IDENTITY_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}001}"
 
 # Für alle Dienste außer dem Project Service selbst: Einstellungen über den internen Port des Project Service holen
 x-internalProjectEnv: &internalProjectEnv
-  SERVICE__ENDPOINTS__PROJECTSERVICE__URL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}002"
+  SERVICE__ENDPOINTS__PROJECTSERVICE__URL: "https://${EXTERNALADDRESS}:${PROJECT_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}002}"
 
 # Für alle Dienste außer Identity, Project und BFF: Dienstaufrufe an Identity (Delegation, Einstellungen, Verwaltung) gehen
 # über den internen Port. JWKS bleibt anonym abrufbar, eine Issuer-Prüfung gegen diese URL gibt es nicht.
 # Project und BFF behalten die öffentliche URL, weil sie Browser zur Anmeldung dorthin schicken; sie nutzen für Dienstaufrufe GRPCURL.
 x-internalIdentityUrlEnv: &internalIdentityUrlEnv
-  SERVICE__ENDPOINTS__IDENTITYSERVICE__URL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}001"
+  SERVICE__ENDPOINTS__IDENTITYSERVICE__URL: "https://${EXTERNALADDRESS}:${IDENTITY_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}001}"
 
 # Nur Identity, Project und BFF: zweiter Endpunkt für Dienstaufrufe, gleiches Serverzertifikat wie der öffentliche.
 # Der Modus gilt nur hier; im Modus ClientCertificate antworten Dienst-Routen (gRPC-Verwaltung, Einstellungen) auf dem
@@ -80,9 +81,9 @@ services:
     environment:
       <<: [*serviceAuthEnv, *internalProjectEnv, *internalEndpointEnv]
       # Die Identity liest ihre eigene Adresse aus SERVER_AUTH
-      SERVICE__SERVER_AUTH__IDENTITY_SERVICE_GRPC: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}001"
+      SERVICE__SERVER_AUTH__IDENTITY_SERVICE_GRPC: "https://${EXTERNALADDRESS}:${IDENTITY_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}001}"
     ports:
-      - "${INSTANCE_INTERNAL_PORT_PREFIX:-31}001:8443"
+      - "${IDENTITY_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}001}:8443"
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -93,9 +94,9 @@ services:
     environment:
       <<: [*serviceAuthEnv, *internalEndpointEnv]
       # Einstellungen an den BFF über dessen internen Port senden
-      SERVICE__ENDPOINTS__BFFCLIENTSERVICE__URL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}012"
+      SERVICE__ENDPOINTS__BFFCLIENTSERVICE__URL: "https://${EXTERNALADDRESS}:${BFF_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}012}"
     ports:
-      - "${INSTANCE_INTERNAL_PORT_PREFIX:-31}002:8443"
+      - "${PROJECT_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}002}:8443"
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -169,7 +170,7 @@ services:
     environment:
       <<: [*serviceAuthEnv, *internalProjectEnv, *internalEndpointEnv]
     ports:
-      - "${INSTANCE_INTERNAL_PORT_PREFIX:-31}012:8443"
+      - "${BFF_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}012}:8443"
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
