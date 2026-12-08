@@ -267,7 +267,7 @@ services:
         target: /certs/service
 
   # Module haben (noch) kein Dienstzertifikat. Ihr einziger Aufruf beim Project Service ist das Hochladen des Modulpakets
-  # beim Start (POST api/v3/modules). Dafür senden sie das Modul-Secret statt des Plattform-Secrets; Project nimmt es nur
+  # beim Start (PUT api/v3/modules). Dafür senden sie das Modul-Secret statt des Plattform-Secrets; Project nimmt es nur
   # auf dieser Route an, auch im Modus ClientCertificate. Das Plattform-Secret bleibt damit im Zertifikats-Modus draußen.
   io-module-core:
     environment: &moduleUploadEnv
