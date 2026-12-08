@@ -167,4 +167,6 @@ Weitere Hinweise zur Konfiguration: [administratoren-doku.md](./administratoren-
 
 ### Dienstzertifikate (mTLS)
 
-Statt mit dem Shared Secret können sich Dienste untereinander mit einem eigenen Client-Zertifikat ausweisen. Diese Dienstzertifikate sind unabhängig vom Serverzertifikat oben. Einrichtung und Skript: [mTLS zwischen den Diensten](./mtls-dienste.md).
+Statt mit dem Shared Secret können sich alle Dienste untereinander mit einem eigenen Client-Zertifikat ausweisen. Diese Dienstzertifikate sind unabhängig vom Serverzertifikat oben. mTLS setzt https zwischen den Diensten voraus.
+
+Identity, Project und BFF bekommen dafür je einen zweiten, internen Port (Vorgabe 31001, 31002, 31012) mit demselben Serverzertifikat wie ihr öffentlicher Port. Das Serverzertifikat muss also auch dort zu `EXTERNALADDRESS` passen; ein neues Zertifikat gilt für beide Ports. Einrichtung, Ports und Skript: [mTLS zwischen den Diensten](./mtls-dienste.md).

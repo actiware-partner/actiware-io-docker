@@ -4,35 +4,90 @@ title: mTLS zwischen den Diensten
 
 # mTLS zwischen den Diensten
 
-Die io3-Dienste weisen sich untereinander standardmäßig mit einem gemeinsamen Shared Secret aus. Alternativ kann jeder Dienst ein eigenes Client-Zertifikat vorzeigen (mTLS). Der empfangende Dienst erkennt den Aufrufer dann am Zertifikat, und ein abgegriffenes Secret genügt nicht mehr.
+Die io3-Dienste weisen sich untereinander standardmäßig mit einem gemeinsamen Shared Secret aus. Alternativ zeigt jeder Dienst ein eigenes Client-Zertifikat vor (mTLS). Der empfangende Dienst erkennt den Aufrufer dann am Zertifikat, und ein abgegriffenes Secret genügt nicht mehr.
 
-> **Stand (Stufe 1):** Nur der **Vault Service** nimmt Zertifikate an. **Project** und **Integration Flow** rufen ihn mit ihrem Dienstzertifikat auf. Alle anderen Dienste bleiben beim Shared Secret. Das Shared Secret bleibt deshalb in `io3/.env` gesetzt.
+> **Stand (Stufe 2):** Alle Dienste nehmen Dienstaufrufe per Zertifikat an und rufen andere Dienste mit ihrem eigenen Dienstzertifikat auf. Voraussetzung sind Images aller Dienste mit diesem Stand. Laufen noch ältere Images, nur **`Both`** verwenden.
 >
-> Vault wird von fast allen Diensten aufgerufen (Worker Queue, Workflow, Inbox, Data Flow, AI-Dienste usw.). In Stufe 1 ist für einen laufenden Betrieb deshalb nur **`Both`** sinnvoll. `ClientCertificate` sperrt jeden Aufrufer ohne Dienstzertifikat aus und ist erst möglich, wenn alle Dienste ein Zertifikat vorzeigen. Bis dahin nur zum Testen verwenden.
+> Die Module (`io-module-*`) weisen sich weiter mit dem Shared Secret aus. mTLS für Module ist eine spätere Ausbaustufe.
 
 ---
 
 ## 1. Modi
 
-| `SERVICE_AUTH_MODE` | Vault nimmt an | Wofür |
+| `SERVICE_AUTH_MODE` | Dienste nehmen an | Wofür |
 |---|---|---|
 | `SharedSecret` | nur das Shared Secret | Standard, Verhalten wie bisher |
-| `Both` | Shared Secret oder Dienstzertifikat | Umstellung: erst alle Aufrufer mit Zertifikat ausstatten |
-| `ClientCertificate` | nur ein Dienstzertifikat; ohne Zertifikat scheitert schon der Verbindungsaufbau | Zielzustand, sobald alle Aufrufer ein Zertifikat haben |
+| `Both` | Shared Secret oder Dienstzertifikat | Umstellung: erst alle Dienste mit Zertifikat ausstatten |
+| `ClientCertificate` | nur ein Dienstzertifikat | Zielzustand, sobald alle Dienste ein Zertifikat vorzeigen |
+
+Im Modus `ClientCertificate` fordert der Dienst beim Verbindungsaufbau ein Zertifikat an, verlangt es aber nicht. Die Verbindung kommt also auch ohne Zertifikat zustande. Ein Dienstaufruf ohne gültiges Dienstzertifikat bekommt dann `401` (gRPC: `Unauthenticated`). Anonyme Health-Endpunkte bleiben ohne Zertifikat erreichbar, Health-Checks und Monitoring brauchen also kein Zertifikat.
 
 Ein Dienstzertifikat gilt nur, wenn
 - es von einer der eingetragenen ausstellenden CAs stammt (`SERVICE_AUTH_CA_CRT`). Der übergeordneten Root wird nicht vertraut, sonst würden z. B. die Computerzertifikate einer Domäne mitgelten.
 - es die Verwendung **Client-Authentifizierung** (EKU clientAuth) erlaubt.
-- es den Dienstnamen als URI im SAN trägt: `io3://service/<Dienst>`.
+- es den Dienstnamen als URI im SAN trägt: `io3://service/<Dienstname>`.
 - es gültig und nicht gesperrt ist (`SERVICE_AUTH_REVOKED`).
 
-Dienstnamen: `VaultService`, `ProjectService`, `IntegrationFlow`.
+### Dienstnamen
+
+| Container | Dienstname |
+|---|---|
+| `io-vault-service` | `VaultService` |
+| `io-identity-service` | `IdentityService` |
+| `io-project-service` | `ProjectService` |
+| `io-integration-flow-service` | `IntegrationFlowService` |
+| `io-worker-queue-service` | `WorkerQueueService` |
+| `io-ai-chat-service` | `AiChatService` |
+| `io-workflow-service` | `WorkflowService` |
+| `io-data-flow-service` | `DataFlowService` |
+| `io-object-storage-service` | `ObjectStorageService` |
+| `io-client-service` | `ClientService` |
+| `io-bff-client-service` | `BffClientService` |
+| `io-document-viewer-service` | `DocumentViewerService` |
+| `io-ai-rag-service` | `AiRagService` |
+| `io-inbox-service` | `InboxService` |
+| `io-sdk-service` | `SdkService` |
+| `io-ai-agent-functions-service` | `AiAgentFunctionsService` |
+| `io-notification-service` | `NotificationService` |
+| `io-docs-service` | `DocsService` |
+| `io-lookup-service` | `LookupService` |
+| `io-ocr-service` | `OcrService` |
+| `io-ai-transcription-service` | `AiTranscriptionService` |
+
+Aus Stufe 1 gibt es noch Zertifikate mit dem Namen `IntegrationFlow`. Der Integration Flow braucht ein neues Zertifikat mit `IntegrationFlowService`; das alte Verzeichnis `IntegrationFlow/` kann danach weg.
 
 ---
 
-## 2. Zertifikate bereitstellen
+## 2. Interne Endpunkte von Identity, Project und BFF
 
-Woher die Zertifikate kommen, entscheidet die Installation. Das Skript im Hauptverzeichnis erzeugt sie in beiden Fällen:
+Identity, Project und BFF bedienen Browser. Ihr öffentlicher Port fordert deshalb nie ein Client-Zertifikat an, sonst würde der Browser nach einem Zertifikat fragen. Für Dienstaufrufe bekommen die drei mit `mtls.docker-compose.yml` einen zweiten Endpunkt `Internal` (Container-Port 8443, gleiches Serverzertifikat wie der öffentliche Port):
+
+| Dienst | öffentlich | intern | Dienstaufrufe über den internen Port |
+|---|---|---|---|
+| Identity | 30001 | 31001 | gRPC-Verwaltung (Berechtigungen registrieren, Lookup, Benutzer und Gruppen) |
+| Project | 30002 | 31002 | Einstellungen holen (alle Dienste) und weitere Dienst-Routen |
+| BFF Client | 30012 | 31012 | Einstellungen empfangen (Push vom Project Service) |
+
+Die Ports folgen `INSTANCE_INTERNAL_PORT_PREFIX` (Vorgabe `31`). Bei mehreren Instanzen auf einem Host jeder Instanz ein eigenes Präfix geben, z. B. `41` neben `INSTANCE_PORT_PREFIX=40`. Browser brauchen die internen Ports nicht; eine Firewall kann sie auf die Docker-Hosts beschränken.
+
+Der Modus (`SERVICE_AUTH_MODE`) gilt bei den dreien nur auf dem internen Endpunkt. Ab `Both` sind ihre Dienst-Routen nur noch dort erreichbar, auf dem öffentlichen Port antworten sie mit `404`. Deshalb zeigen die anderen Dienste in `mtls.docker-compose.yml` auf die internen Ports:
+
+| Variable | Bei | Wert |
+|---|---|---|
+| `SERVICE__ENDPOINTS__IDENTITYSERVICE__GRPCURL` | allen Diensten | `https://<EXTERNALADDRESS>:31001` |
+| `SERVICE__SERVER_AUTH__IDENTITY_SERVICE_GRPC` | Identity | `https://<EXTERNALADDRESS>:31001` |
+| `SERVICE__ENDPOINTS__PROJECTSERVICE__URL` | allen Diensten außer Project | `https://<EXTERNALADDRESS>:31002` |
+| `SERVICE__ENDPOINTS__BFFCLIENTSERVICE__URL` | Project | `https://<EXTERNALADDRESS>:31012` |
+
+Die Identity-URL selbst (`SERVICE__ENDPOINTS__IDENTITYSERVICE__URL`: Anmeldung, Schlüssel für die Token-Prüfung) bleibt der öffentliche Port. Die Clients (Designer, Web-Client, Integration-Client) und die Module nutzen weiter die öffentlichen Ports.
+
+mTLS setzt https zwischen den Diensten voraus (`INSTANCE_HTTP_TYPE=https`).
+
+---
+
+## 3. Zertifikate bereitstellen
+
+Woher die Zertifikate kommen, entscheidet die Installation. Das Skript im Hauptverzeichnis erzeugt sie in beiden Fällen, ohne Angabe für alle Dienste:
 
 **Mit einer vorhandenen CA** (z. B. einer Unter-CA aus AD CS oder einer eigenen PKI):
 
@@ -42,58 +97,68 @@ sudo ./create-service-certificates.sh --ca-cert /pfad/unter-ca.crt --ca-key /pfa
 
 Danach in `io3/.env` `SERVICE_AUTH_CA_CRT=/pfad/unter-ca.crt` setzen.
 
-**Ohne eigene PKI**: Das Skript legt eine eigene Dienst-CA an (`/aw/CAs/service-ca.crt` und `.key`):
+**Ohne eigene PKI**: Das Skript legt eine eigene Dienst-CA an (`/aw/CAs/service-ca.crt` und `.key`) und nutzt sie bei jedem weiteren Aufruf wieder:
 
 ```bash
 sudo ./create-service-certificates.sh
 ```
 
-Das Skript legt pro Dienst ein Verzeichnis `/aw/certs/services/<Dienst>/` mit `service.crt` und `service.key` an. Jeder Dienst bekommt nur sein eigenes Verzeichnis eingehängt, als Ganzes: Nur so sieht er erneuerte Dateien ohne Neustart. Die Laufzeit ist 90 Tage, mit `--days` einstellbar. Am Ende zeigt es die Seriennummern. Mit `sudo` gehören die Schlüssel der Gruppe 3000, unter der die Container lesen. Der Schlüssel der CA wird nie in einen Container gemountet.
+Das Skript legt pro Dienst ein Verzeichnis `/aw/certs/services/<Dienstname>/` mit `service.crt` und `service.key` an. Jeder Dienst bekommt nur sein eigenes Verzeichnis eingehängt, als Ganzes: Nur so sieht er erneuerte Dateien ohne Neustart. Die Laufzeit ist 90 Tage, mit `--days` einstellbar. Einzelne Dienste: Namen anhängen, z. B. `./create-service-certificates.sh IntegrationFlowService`. Am Ende zeigt es die Seriennummern. Mit `sudo` gehören die Schlüssel der Gruppe 3000, unter der die Container lesen. Der Schlüssel der CA wird nie in einen Container gemountet. `--help` zeigt alle Optionen und Dienstnamen.
 
-Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht dieselben Merkmale: EKU clientAuth, URI-SAN `io3://service/<Dienst>`, PEM-Dateien `service.crt` und `service.key` im Verzeichnis des Dienstes. Beim Austausch die neuen Dateien erst im selben Verzeichnis ablegen und dann umbenennen, damit der Dienst nie eine halbe Datei liest.
-
----
-
-## 3. Einschalten
-
-In `io3/.env`:
-
-```bash
-COMPOSE_FILE=docker-compose.yml:mtls.docker-compose.yml
-SERVICE_AUTH_MODE=Both
-```
-
-```bash
-cd io3 && docker compose up -d io-vault-service io-project-service io-integration-flow-service
-```
-
-Danach prüfen, ob Veröffentlichen und die Vault-Knoten im Integration Flow funktionieren. Im Vault-Log stehen die Aufrufe von Project und Integration Flow dann mit `service:ProjectService` bzw. `service:IntegrationFlow`.
-
-Den Zielzustand erst einstellen, wenn alle Dienste, die Vault aufrufen, ein Dienstzertifikat haben (siehe Stand oben):
-
-```bash
-SERVICE_AUTH_MODE=ClientCertificate
-VAULT_SHARED_SECRET_FOR_CALLERS=
-```
-
-`VAULT_SHARED_SECRET_FOR_CALLERS=` (leer) sorgt dafür, dass Project und Integration Flow das Shared Secret nicht mehr an Vault senden. Danach die drei Dienste erneut mit `docker compose up -d` starten.
-
-Zurück: `SERVICE_AUTH_MODE=SharedSecret` setzen und `VAULT_SHARED_SECRET_FOR_CALLERS` entfernen, oder `mtls.docker-compose.yml` wieder aus `COMPOSE_FILE` nehmen.
+Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht dieselben Merkmale: EKU clientAuth, URI-SAN `io3://service/<Dienstname>`, PEM-Dateien `service.crt` und `service.key` im Verzeichnis des Dienstes. Beim Austausch die neuen Dateien erst im selben Verzeichnis ablegen und dann umbenennen, damit der Dienst nie eine halbe Datei liest.
 
 ---
 
-## 4. Erneuern und sperren
+## 4. Umstellen
+
+1. **Images:** Alle Dienste auf einen Stand mit mTLS-Unterstützung (Stufe 2) bringen und wie gewohnt starten.
+2. **Zertifikate:** `sudo ./create-service-certificates.sh` (siehe oben).
+3. **`Both` einschalten**, in `io3/.env`:
+
+   ```bash
+   COMPOSE_FILE=docker-compose.yml:mtls.docker-compose.yml
+   SERVICE_AUTH_MODE=Both
+   ```
+
+   ```bash
+   cd io3 && docker compose up -d
+   ```
+
+   Danach prüfen: Anmeldung, Veröffentlichen, Einstellungen unter Maintenance > Services, ein Integration Flow mit Vault-Knoten. Im Log des empfangenden Dienstes erscheint ein Aufrufer mit Zertifikat als `service:<Dienstname>`.
+4. **`ClientCertificate` einschalten**, erst wenn in `Both` alles läuft:
+
+   ```bash
+   SERVICE_AUTH_MODE=ClientCertificate
+   ```
+
+   ```bash
+   cd io3 && docker compose up -d
+   ```
+
+**Shared Secret:** `SHARED_SECRET` bleibt in `io3/.env` gesetzt. Die Dienste senden es weiter mit, es schadet nicht: Im Modus `ClientCertificate` entscheidet allein das Zertifikat, ein Secret ohne Zertifikat wird abgelehnt. Die Module brauchen es weiterhin. Die Variable `VAULT_SHARED_SECRET_FOR_CALLERS` aus Stufe 1 entfällt und kann aus `io3/.env` gelöscht werden.
+
+**Zurück:** `SERVICE_AUTH_MODE=SharedSecret` setzen oder `mtls.docker-compose.yml` wieder aus `COMPOSE_FILE` nehmen, danach `docker compose up -d`.
+
+---
+
+## 5. Erneuern und sperren
 
 - **Erneuern:** Das Skript erneut ausführen, mit derselben CA, auch für einzelne Dienste (`./create-service-certificates.sh ProjectService`). Die Dienste lesen die neuen Dateien ohne Neustart, nach wenigen Sekunden. Neue Verbindungen nutzen das neue Zertifikat sofort. Bereits offene Verbindungen behalten das alte, bis sie neu aufgebaut werden. Deshalb rechtzeitig vor Ablauf erneuern.
-- **Ablauf:** Vault prüft sein eigenes Dienstzertifikat und die Dienst-CAs beim Start und danach täglich. Ab 30 Tagen Restlaufzeit (`SERVICE__SERVICE_AUTH__EXPIRY_WARNING_DAYS`) schreibt Vault eine Warnung ins Log, und der Health-Check `io3_service_certificate` meldet `Degraded`, abgelaufen `Unhealthy`.
-- **Sperren:** Die Seriennummer (oder den Fingerabdruck) in `SERVICE_AUTH_REVOKED` eintragen, mehrere kommagetrennt, Groß-/Kleinschreibung und Doppelpunkte egal. Danach Vault neu starten. Der betroffene Dienst bekommt mit dem Skript ein neues Zertifikat, ohne Neustart.
-- **CA wechseln:** Die CA-Datei ist als einzelne Datei eingehängt, damit der CA-Schlüssel daneben nie im Container landet. Nach einer neuen CA-Datei Vault neu starten.
+- **Ablauf:** Jeder Dienst prüft sein eigenes Dienstzertifikat und die Dienst-CAs beim Start und danach täglich. Ab 30 Tagen Restlaufzeit (`SERVICE__SERVICE_AUTH__EXPIRY_WARNING_DAYS`) schreibt er eine Warnung ins Log, und der Health-Check `io3_service_certificate` meldet `Degraded`, abgelaufen `Unhealthy`.
+- **Sperren:** Die Seriennummer (oder den Fingerabdruck) in `SERVICE_AUTH_REVOKED` eintragen, mehrere kommagetrennt, Groß-/Kleinschreibung und Doppelpunkte egal. Danach `docker compose up -d`, damit alle Dienste die Liste übernehmen. Der betroffene Dienst bekommt mit dem Skript ein neues Zertifikat, ohne Neustart.
+- **CA wechseln:** Die CA-Datei ist als einzelne Datei eingehängt, damit der CA-Schlüssel daneben nie im Container landet. Nach einer neuen CA-Datei alle Dienste neu starten.
 
 ---
 
-## 5. Fehlersuche
+## 6. Fehlersuche
 
-| Meldung im Vault-Log | Ursache |
+| Symptom | Ursache |
+|---|---|
+| `404` auf einer Dienst-Route (gRPC-Verwaltung, Einstellungen) von Identity, Project oder BFF | Der Aufrufer zeigt auf den öffentlichen statt den internen Port. `mtls.docker-compose.yml` ist nicht in `COMPOSE_FILE`, oder eine eigene Einstellung überschreibt die Adresse (siehe Abschnitt 2) |
+| `401` bzw. `Unauthenticated` im Modus `ClientCertificate` | Kein oder kein gültiges Dienstzertifikat: Verzeichnis `<Dienstname>/` mit `service.crt` fehlt, falscher Dienstname, Zertifikat abgelaufen, gesperrt oder von einer anderen CA (Log des empfangenden Dienstes, siehe unten) |
+| Verbindung zu Port 31001, 31002 oder 31012 scheitert | Die Ports sind nicht veröffentlicht (Container ohne `mtls.docker-compose.yml` gestartet) oder durch eine Firewall gesperrt |
+
+| Meldung im Log des empfangenden Dienstes | Ursache |
 |---|---|
 | `Certificate validation failed` … `UntrustedRoot` oder `PartialChain` | Zertifikat einer anderen CA: `SERVICE_AUTH_CA_CRT` zeigt nicht auf die ausstellende CA |
 | `Rejected service certificate` … `has no URI SAN io3://service/<name>` | Zertifikat ohne Dienstnamen, z. B. ein Server- oder Computerzertifikat |
@@ -101,5 +166,3 @@ Zurück: `SERVICE_AUTH_MODE=SharedSecret` setzen und `VAULT_SHARED_SECRET_FOR_CA
 | `Rejected service certificate` … `has no extended key usage clientAuth` | Zertifikat ganz ohne Angabe der Verwendung |
 | `Rejected service certificate` … `is on the revocation list` | Seriennummer oder Fingerabdruck steht in `SERVICE_AUTH_REVOKED` |
 | Start bricht ab: `MODE is Both, but no service CA is configured` bzw. `The service CA file … does not exist or contains no certificate` | `SERVICE_AUTH_MODE` ist `Both` oder `ClientCertificate`, aber die CA-Datei fehlt oder ist leer |
-
-Scheitert ein Aufrufer mit „Unauthenticated“, fehlt ihm im Modus `ClientCertificate` das Dienstzertifikat. Dann ist `mtls.docker-compose.yml` nicht in `COMPOSE_FILE`, oder das Verzeichnis `<Dienst>/` mit `service.crt` fehlt.

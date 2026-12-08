@@ -1,65 +1,261 @@
-# mTLS zwischen den io3-Diensten (IO3-3661, Stufe 1).
+# mTLS zwischen den io3-Diensten (IO3-3661, Stufe 2): alle Dienste.
 #
-# Stufe 1: Vault nimmt Dienstaufrufe per Client-Zertifikat an, Project und Integration Flow rufen Vault mit ihrem
-# Dienstzertifikat. Alle anderen Dienste bleiben beim Shared Secret.
+# Jeder Dienst weist sich bei anderen Diensten mit seinem Dienstzertifikat aus und nimmt Dienstaufrufe per Zertifikat an.
+# Identity, Project und BFF bedienen Browser: Ihr öffentlicher Port fordert nie ein Zertifikat an. Für Dienstaufrufe
+# bekommen sie einen zweiten Endpunkt "Internal" (Container-Port 8443, veröffentlicht unter INSTANCE_INTERNAL_PORT_PREFIX,
+# Vorgabe 31: 31001 Identity, 31002 Project, 31012 BFF). Die anderen Dienste rufen dort die Identity-gRPC-Verwaltung,
+# den Project Service (Einstellungen holen) und der Project Service den BFF (Einstellungen senden).
 #
 # Einschalten (siehe docs/administration/mtls-dienste.md):
-#   1. ./create-service-certificates.sh            Dienstzertifikate erzeugen
+#   1. ./create-service-certificates.sh            Dienstzertifikate für alle Dienste erzeugen
 #   2. in io3/.env: COMPOSE_FILE=docker-compose.yml:mtls.docker-compose.yml
-#                   SERVICE_AUTH_MODE=Both          ClientCertificate erst, wenn alle Vault-Aufrufer ein Zertifikat haben
+#                   SERVICE_AUTH_MODE=Both          erst alle Images auf dem Stand von Stufe 2, dann ClientCertificate
 #   3. docker compose up -d
 #
-# Die Datei ergänzt nur die drei Dienste; ohne sie bleibt alles beim Shared Secret.
+# Setzt https zwischen den Diensten voraus (INSTANCE_HTTP_TYPE=https). Das Shared Secret bleibt gesetzt und wird weiter
+# mitgesendet; im Modus ClientCertificate zählt beim Empfänger allein das Zertifikat.
+# Module (io-module-*) bleiben beim Shared Secret. Ohne diese Datei bleibt alles beim Shared Secret.
 
+# Je Dienst wird sein Zertifikatsverzeichnis <SERVICE_CERT_DIR>/<Dienstname> als Ganzes nach /certs/service eingehängt:
+# nur so sieht der Dienst erneuerte Dateien ohne Neustart.
 x-serviceCertificate: &serviceCertificate
   type: bind
+  read_only: true
   bind:
     create_host_path: false
+
+# Ausstellende CA der Dienstzertifikate als einzelne Datei, damit der CA-Schlüssel daneben nie im Container landet.
+# Eine neue CA-Datei gilt nach Neustart der Dienste.
+x-serviceCa: &serviceCa
+  <<: *serviceCertificate
+  source: ${SERVICE_AUTH_CA_CRT:-/aw/CAs/service-ca.crt}
+  target: /aw/CAs/service-ca.crt
+
+# Für alle Dienste
+x-serviceAuthEnv: &serviceAuthEnv
+  # SharedSecret | Both | ClientCertificate. Both nimmt beides an und ist für die Umstellung gedacht.
+  # ClientCertificate: ein Dienstaufruf ohne gültiges Zertifikat bekommt 401, anonyme Health-Endpunkte bleiben erreichbar.
+  SERVICE__SERVICE_AUTH__MODE: "${SERVICE_AUTH_MODE:-Both}"
+  # Nur Zertifikate dieser ausstellenden CA(s) gelten als Dienstausweis, nie die ganze Root.
+  SERVICE__SERVICE_AUTH__CA_CERTIFICATE: "/aw/CAs/service-ca.crt"
+  # Gesperrte Dienstzertifikate: Seriennummern oder Fingerabdrücke, kommagetrennt.
+  SERVICE__SERVICE_AUTH__REVOKED: "${SERVICE_AUTH_REVOKED:-}"
+  # Eigenes Dienstzertifikat für ausgehende Aufrufe
+  SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
+  SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
+  # Identity-gRPC (Berechtigungen registrieren, Lookup) über den internen Port. Die Identity-URL selbst (JWKS,
+  # Anmeldung im Browser) bleibt der öffentliche Port.
+  SERVICE__ENDPOINTS__IDENTITYSERVICE__GRPCURL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}001"
+
+# Für alle Dienste außer dem Project Service selbst: Einstellungen über den internen Port des Project Service holen
+x-internalProjectEnv: &internalProjectEnv
+  SERVICE__ENDPOINTS__PROJECTSERVICE__URL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}002"
+
+# Nur Identity, Project und BFF: zweiter Endpunkt für Dienstaufrufe, gleiches Serverzertifikat wie der öffentliche.
+# Der Modus gilt nur hier; Dienst-Routen (gRPC-Verwaltung, Einstellungen) antworten auf dem öffentlichen Port mit 404.
+x-internalEndpointEnv: &internalEndpointEnv
+  SERVICE__SERVICE_AUTH__INTERNAL_ENDPOINT: "Internal"
+  KESTREL__ENDPOINTS__INTERNAL__URL: "https://*:8443"
+  KESTREL__ENDPOINTS__INTERNAL__PROTOCOLS: "Http1AndHttp2"
+  KESTREL__ENDPOINTS__INTERNAL__CERTIFICATE__PATH: "/certs/server.crt"
+  KESTREL__ENDPOINTS__INTERNAL__CERTIFICATE__KEYPATH: "/certs/server.key"
 
 services:
   io-vault-service:
     environment:
-      # SharedSecret | Both | ClientCertificate. Both nimmt beides an und ist für die Umstellung gedacht.
-      SERVICE__SERVICE_AUTH__MODE: "${SERVICE_AUTH_MODE:-Both}"
-      # Nur Zertifikate dieser ausstellenden CA(s) gelten als Dienstausweis, nie die ganze Root.
-      SERVICE__SERVICE_AUTH__CA_CERTIFICATE: "/aw/CAs/service-ca.crt"
-      # Gesperrte Dienstzertifikate: Seriennummern oder Fingerabdrücke, kommagetrennt.
-      SERVICE__SERVICE_AUTH__REVOKED: "${SERVICE_AUTH_REVOKED:-}"
-      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
-      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
+      <<: [*serviceAuthEnv, *internalProjectEnv]
     volumes:
-      # Einzelne Datei, damit der CA-Schlüssel daneben nie im Container landet. Eine neue CA-Datei gilt nach Neustart von Vault.
-      - <<: *serviceCertificate
-        source: ${SERVICE_AUTH_CA_CRT:-/aw/CAs/service-ca.crt}
-        target: /aw/CAs/service-ca.crt
-        read_only: true
-      # Das Verzeichnis als Ganzes: nur so sieht der Dienst erneuerte Dateien ohne Neustart
+      - *serviceCa
       - <<: *serviceCertificate
         source: ${SERVICE_CERT_DIR:-/aw/certs/services}/VaultService
         target: /certs/service
-        read_only: true
+
+  io-identity-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalEndpointEnv]
+      # Die Identity liest ihre eigene Adresse aus SERVER_AUTH
+      SERVICE__SERVER_AUTH__IDENTITY_SERVICE_GRPC: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}001"
+    ports:
+      - "${INSTANCE_INTERNAL_PORT_PREFIX:-31}001:8443"
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IdentityService
+        target: /certs/service
 
   io-project-service:
     environment:
-      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
-      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
-      # Im Modus ClientCertificate VAULT_SHARED_SECRET_FOR_CALLERS= (leer) setzen: dann geht kein Secret mehr an Vault.
-      SERVICE__ENDPOINTS__VAULTSERVICE__SHAREDSECRET: "${VAULT_SHARED_SECRET_FOR_CALLERS-${SHARED_SECRET}}"
+      <<: [*serviceAuthEnv, *internalEndpointEnv]
+      # Einstellungen an den BFF über dessen internen Port senden
+      SERVICE__ENDPOINTS__BFFCLIENTSERVICE__URL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}012"
+    ports:
+      - "${INSTANCE_INTERNAL_PORT_PREFIX:-31}002:8443"
     volumes:
-      # Das Verzeichnis als Ganzes: nur so sieht der Dienst erneuerte Dateien ohne Neustart
+      - *serviceCa
       - <<: *serviceCertificate
         source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ProjectService
         target: /certs/service
-        read_only: true
+
+  io-ocr-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/OcrService
+        target: /certs/service
+
+  io-worker-queue-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/WorkerQueueService
+        target: /certs/service
+
+  io-ai-chat-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/AiChatService
+        target: /certs/service
+
+  io-workflow-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/WorkflowService
+        target: /certs/service
+
+  io-data-flow-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/DataFlowService
+        target: /certs/service
+
+  io-object-storage-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ObjectStorageService
+        target: /certs/service
+
+  io-client-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ClientService
+        target: /certs/service
+
+  io-bff-client-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalEndpointEnv]
+    ports:
+      - "${INSTANCE_INTERNAL_PORT_PREFIX:-31}012:8443"
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/BffClientService
+        target: /certs/service
+
+  io-document-viewer-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/DocumentViewerService
+        target: /certs/service
+
+  io-ai-rag-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/AiRagService
+        target: /certs/service
+
+  io-inbox-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/InboxService
+        target: /certs/service
+
+  io-sdk-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/SdkService
+        target: /certs/service
+
+  io-ai-agent-functions-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/AiAgentFunctionsService
+        target: /certs/service
+
+  io-notification-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/NotificationService
+        target: /certs/service
+
+  io-docs-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/DocsService
+        target: /certs/service
+
+  io-lookup-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/LookupService
+        target: /certs/service
 
   io-integration-flow-service:
     environment:
-      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
-      SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
-      SERVICE__ENDPOINTS__VAULTSERVICE__SHAREDSECRET: "${VAULT_SHARED_SECRET_FOR_CALLERS-${SHARED_SECRET}}"
+      <<: [*serviceAuthEnv, *internalProjectEnv]
     volumes:
-      # Das Verzeichnis als Ganzes: nur so sieht der Dienst erneuerte Dateien ohne Neustart
+      - *serviceCa
       - <<: *serviceCertificate
-        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IntegrationFlow
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IntegrationFlowService
         target: /certs/service
-        read_only: true
+
+  io-ai-transcription-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/AiTranscriptionService
+        target: /certs/service

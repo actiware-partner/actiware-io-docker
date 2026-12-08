@@ -20,7 +20,12 @@
 #   --ca-dir VERZ.    Ablage der eigenen Dienst-CA (Vorgabe /aw/CAs, Dateien service-ca.crt/.key)
 #   --out VERZ.       Ablage der Dienstzertifikate (Vorgabe /aw/certs/services)
 #   --days N          Laufzeit der Dienstzertifikate in Tagen (Vorgabe 90)
-#   Dienst ...        Dienstnamen (Vorgabe: VaultService ProjectService IntegrationFlow)
+#   Dienst ...        Dienstnamen (Vorgabe: alle Dienste)
+#
+# Dienstnamen: VaultService IdentityService ProjectService IntegrationFlowService WorkerQueueService AiChatService
+#   WorkflowService DataFlowService ObjectStorageService ClientService BffClientService DocumentViewerService AiRagService
+#   InboxService SdkService AiAgentFunctionsService NotificationService DocsService LookupService OcrService
+#   AiTranscriptionService
 #
 set -euo pipefail
 
@@ -32,6 +37,13 @@ DAYS=90
 CA_DAYS=3650
 CERT_GROUP=3000   # Gruppe, mit der die Container die Schlüssel lesen (group_add in base.yml)
 SERVICES=()
+# Alle Dienste (Io3ServiceNames im io3-sdk); der Name steht als URI-SAN io3://service/<Name> im Zertifikat
+ALL_SERVICES=(
+  VaultService IdentityService ProjectService IntegrationFlowService WorkerQueueService AiChatService
+  WorkflowService DataFlowService ObjectStorageService ClientService BffClientService DocumentViewerService AiRagService
+  InboxService SdkService AiAgentFunctionsService NotificationService DocsService LookupService OcrService
+  AiTranscriptionService
+)
 
 die() { echo "Fehler: $*" >&2; exit 1; }
 
@@ -42,7 +54,7 @@ while [ $# -gt 0 ]; do
     --ca-dir)  CA_DIR="${2:-}"; shift 2 ;;
     --out)     OUT_DIR="${2:-}"; shift 2 ;;
     --days)    DAYS="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     -*)        die "unbekannte Option $1" ;;
     *)         SERVICES+=("$1"); shift ;;
   esac
@@ -50,11 +62,12 @@ done
 
 command -v openssl >/dev/null || die "openssl fehlt"
 [[ "$DAYS" =~ ^[0-9]+$ ]] && [ "$DAYS" -ge 1 ] || die "--days muss eine positive Zahl sein"
-[ ${#SERVICES[@]} -gt 0 ] || SERVICES=(VaultService ProjectService IntegrationFlow)
+[ ${#SERVICES[@]} -gt 0 ] || SERVICES=("${ALL_SERVICES[@]}")
 
 for name in "${SERVICES[@]}"; do
   # Gleiche Regel wie ServiceIdentityDefaults.IsValidName im io3-sdk
   [[ "$name" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "ungültiger Dienstname '$name' (A-Z, a-z, 0-9, . _ -, höchstens 64 Zeichen)"
+  [[ " ${ALL_SERVICES[*]} " == *" $name "* ]] || echo "Hinweis: '$name' ist kein Name aus der Liste (--help); der Empfänger kennt den Aufrufer dann unter diesem Namen." >&2
 done
 
 umask 077
@@ -98,7 +111,7 @@ EOF
 fi
 
 # --- Dienstzertifikate --------------------------------------------------------
-printf '\n%-20s %-34s %s\n' "Dienst" "Seriennummer" "gültig bis"
+printf '\n%-24s %-34s %s\n' "Dienst" "Seriennummer" "gültig bis"
 for name in "${SERVICES[@]}"; do
   key="$TMP/$name.key"; csr="$TMP/$name.csr"; crt="$TMP/$name.crt"; ext="$TMP/$name.ext"
   new_key "$key"
@@ -124,7 +137,7 @@ EOF
 
   serial="$(openssl x509 -in "$dir/service.crt" -noout -serial | cut -d= -f2)"
   until="$(openssl x509 -in "$dir/service.crt" -noout -enddate | cut -d= -f2)"
-  printf '%-20s %-34s %s\n' "$name" "$serial" "$until"
+  printf '%-24s %-34s %s\n' "$name" "$serial" "$until"
 done
 
 cat <<EOF
