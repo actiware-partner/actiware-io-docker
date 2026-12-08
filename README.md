@@ -394,7 +394,9 @@ Bei `INSTANCE_PORT_PREFIX=30` (Standard Produktion):
 
 > Der optionale Skill Runner wird nicht am Host veröffentlicht. Er ist nur für den AiChat über das interne Netz `skill_runner_net` erreichbar (gRPC `30024`, Health `30025` im Container).
 
-> Für eine zweite Instanz (z. B. Test) `INSTANCE_PORT_PREFIX=40` setzen — alle Ports verschieben sich entsprechend.
+> Mit mTLS zwischen den Diensten (`mtls.docker-compose.yml`) bekommen Identity, Project und BFF Client je einen zweiten, internen Port für Dienstaufrufe. Er folgt `{INSTANCE_INTERNAL_PORT_PREFIX}{3-stellige Nummer}`, Vorgabe `31`: `31001` io-identity-service, `31002` io-project-service, `31012` io-bff-client-service. Browser brauchen diese Ports nicht, siehe [mTLS zwischen den Diensten](docs/administration/mtls-dienste.md#2-interne-endpunkte-von-identity-project-und-bff).
+
+> Für eine zweite Instanz (z. B. Test) `INSTANCE_PORT_PREFIX=40` setzen, alle Ports verschieben sich entsprechend. Mit mTLS zusätzlich ein eigenes `INSTANCE_INTERNAL_PORT_PREFIX` setzen (z. B. `41`), sonst kollidieren die internen Ports.
 
 ---
 

@@ -200,8 +200,9 @@ Um mehrere Instanzen (z. B. Produktion + Test) auf demselben Host zu betreiben:
 | `INSTANCE_PORT_PREFIX` | `30` | `40` |
 | `DATABASE_PREFIX` | `io3` | `io3-test` |
 | `S3_BUCKET_NAME_PREFIX` | `io3` | `io3-test` |
+| `INSTANCE_INTERNAL_PORT_PREFIX` (nur mit mTLS) | `31` | `41` |
 
-Alle Ports verschieben sich entsprechend dem Präfix automatisch.
+Alle Ports verschieben sich entsprechend dem Präfix automatisch. Mit mTLS zwischen den Diensten haben Identity, Project und BFF Client zusätzlich je einen internen Port (`x001`, `x002`, `x012`), der `INSTANCE_INTERNAL_PORT_PREFIX` folgt. Jede Instanz braucht dafür ein eigenes, freies Präfix, sonst kollidieren die internen Ports. Siehe [mTLS zwischen den Diensten](./mtls-dienste.md#2-interne-endpunkte-von-identity-project-und-bff).
 
 ---
 
