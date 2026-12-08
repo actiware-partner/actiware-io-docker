@@ -43,16 +43,22 @@ x-serviceAuthEnv: &serviceAuthEnv
   # Eigenes Dienstzertifikat für ausgehende Aufrufe
   SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
   SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
-  # Identity-gRPC (Berechtigungen registrieren, Lookup) über den internen Port. Die Identity-URL selbst (JWKS,
-  # Anmeldung im Browser) bleibt der öffentliche Port.
+  # Identity-gRPC (Berechtigungen registrieren, Lookup) über den internen Port.
   SERVICE__ENDPOINTS__IDENTITYSERVICE__GRPCURL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}001"
 
 # Für alle Dienste außer dem Project Service selbst: Einstellungen über den internen Port des Project Service holen
 x-internalProjectEnv: &internalProjectEnv
   SERVICE__ENDPOINTS__PROJECTSERVICE__URL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}002"
 
+# Für alle Dienste außer Identity, Project und BFF: Dienstaufrufe an Identity (Delegation, Einstellungen, Verwaltung über das
+# Identity-SDK) gehen über den internen Port. JWKS bleibt anonym abrufbar, eine Issuer-Prüfung gegen diese URL gibt es nicht.
+# Project und BFF behalten die öffentliche URL, weil sie Browser zur Anmeldung dorthin schicken; sie nutzen für Dienstaufrufe GRPCURL.
+x-internalIdentityUrlEnv: &internalIdentityUrlEnv
+  SERVICE__ENDPOINTS__IDENTITYSERVICE__URL: "https://${EXTERNALADDRESS}:${INSTANCE_INTERNAL_PORT_PREFIX:-31}001"
+
 # Nur Identity, Project und BFF: zweiter Endpunkt für Dienstaufrufe, gleiches Serverzertifikat wie der öffentliche.
-# Der Modus gilt nur hier; Dienst-Routen (gRPC-Verwaltung, Einstellungen) antworten auf dem öffentlichen Port mit 404.
+# Der Modus gilt nur hier; im Modus ClientCertificate antworten Dienst-Routen (gRPC-Verwaltung, Einstellungen) auf dem
+# öffentlichen Port mit 404. In Both bleiben sie dort mit dem Shared Secret erreichbar (Übergang, z. B. für Module).
 x-internalEndpointEnv: &internalEndpointEnv
   SERVICE__SERVICE_AUTH__INTERNAL_ENDPOINT: "Internal"
   KESTREL__ENDPOINTS__INTERNAL__URL: "https://*:8443"
@@ -63,7 +69,7 @@ x-internalEndpointEnv: &internalEndpointEnv
 services:
   io-vault-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -98,7 +104,7 @@ services:
 
   io-ocr-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -107,7 +113,7 @@ services:
 
   io-worker-queue-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -116,7 +122,7 @@ services:
 
   io-ai-chat-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -125,7 +131,7 @@ services:
 
   io-workflow-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -134,7 +140,7 @@ services:
 
   io-data-flow-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -143,7 +149,7 @@ services:
 
   io-object-storage-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -152,7 +158,7 @@ services:
 
   io-client-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -172,7 +178,7 @@ services:
 
   io-document-viewer-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -181,7 +187,7 @@ services:
 
   io-ai-rag-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -190,7 +196,7 @@ services:
 
   io-inbox-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -199,7 +205,7 @@ services:
 
   io-sdk-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -208,7 +214,7 @@ services:
 
   io-ai-agent-functions-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -217,7 +223,7 @@ services:
 
   io-notification-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -226,7 +232,7 @@ services:
 
   io-docs-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -235,7 +241,7 @@ services:
 
   io-lookup-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -244,7 +250,7 @@ services:
 
   io-integration-flow-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate
@@ -253,7 +259,7 @@ services:
 
   io-ai-transcription-service:
     environment:
-      <<: [*serviceAuthEnv, *internalProjectEnv]
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
     volumes:
       - *serviceCa
       - <<: *serviceCertificate

@@ -70,16 +70,17 @@ Identity, Project und BFF bedienen Browser. Ihr öffentlicher Port fordert desha
 
 Die Ports folgen `INSTANCE_INTERNAL_PORT_PREFIX` (Vorgabe `31`). Bei mehreren Instanzen auf einem Host jeder Instanz ein eigenes Präfix geben, z. B. `41` neben `INSTANCE_PORT_PREFIX=40`. Browser brauchen die internen Ports nicht; eine Firewall kann sie auf die Docker-Hosts beschränken.
 
-Der Modus (`SERVICE_AUTH_MODE`) gilt bei den dreien nur auf dem internen Endpunkt. Ab `Both` sind ihre Dienst-Routen nur noch dort erreichbar, auf dem öffentlichen Port antworten sie mit `404`. Deshalb zeigen die anderen Dienste in `mtls.docker-compose.yml` auf die internen Ports:
+Der Modus (`SERVICE_AUTH_MODE`) gilt bei den dreien nur auf dem internen Endpunkt. Im Modus `ClientCertificate` sind ihre Dienst-Routen nur noch dort erreichbar, auf dem öffentlichen Port antworten sie mit `404`. In `Both` bleiben sie dort zusätzlich mit dem Shared Secret erreichbar, damit Module und noch nicht umgestellte Aufrufer weiterlaufen. Die Dienste zeigen in `mtls.docker-compose.yml` auf die internen Ports:
 
 | Variable | Bei | Wert |
 |---|---|---|
 | `SERVICE__ENDPOINTS__IDENTITYSERVICE__GRPCURL` | allen Diensten | `https://<EXTERNALADDRESS>:31001` |
+| `SERVICE__ENDPOINTS__IDENTITYSERVICE__URL` | allen Diensten außer Identity, Project und BFF | `https://<EXTERNALADDRESS>:31001` |
 | `SERVICE__SERVER_AUTH__IDENTITY_SERVICE_GRPC` | Identity | `https://<EXTERNALADDRESS>:31001` |
 | `SERVICE__ENDPOINTS__PROJECTSERVICE__URL` | allen Diensten außer Project | `https://<EXTERNALADDRESS>:31002` |
 | `SERVICE__ENDPOINTS__BFFCLIENTSERVICE__URL` | Project | `https://<EXTERNALADDRESS>:31012` |
 
-Die Identity-URL selbst (`SERVICE__ENDPOINTS__IDENTITYSERVICE__URL`: Anmeldung, Schlüssel für die Token-Prüfung) bleibt der öffentliche Port. Die Clients (Designer, Web-Client, Integration-Client) und die Module nutzen weiter die öffentlichen Ports.
+Project und BFF behalten die öffentliche Identity-URL, weil sie Browser zur Anmeldung dorthin schicken; ihre Dienstaufrufe an Identity laufen über `GRPCURL`. Die anderen Dienste rufen Identity (Delegation, Einstellungen, Verwaltung) über den internen Port; die Schlüssel für die Token-Prüfung (JWKS) sind dort ebenfalls anonym abrufbar. Die Clients (Designer, Web-Client, Integration-Client) und die Module nutzen weiter die öffentlichen Ports.
 
 mTLS setzt https zwischen den Diensten voraus (`INSTANCE_HTTP_TYPE=https`).
 
