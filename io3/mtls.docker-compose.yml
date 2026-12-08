@@ -6,7 +6,7 @@
 # Einschalten (siehe docs/administration/mtls-dienste.md):
 #   1. ./create-service-certificates.sh            Dienstzertifikate erzeugen
 #   2. in io3/.env: COMPOSE_FILE=docker-compose.yml:mtls.docker-compose.yml
-#                   SERVICE_AUTH_MODE=Both          erst Both, danach ClientCertificate
+#                   SERVICE_AUTH_MODE=Both          ClientCertificate erst, wenn alle Vault-Aufrufer ein Zertifikat haben
 #   3. docker compose up -d
 #
 # Die Datei ergänzt nur die drei Dienste; ohne sie bleibt alles beim Shared Secret.

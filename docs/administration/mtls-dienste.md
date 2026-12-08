@@ -7,6 +7,8 @@ title: mTLS zwischen den Diensten
 Die io3-Dienste weisen sich untereinander standardmäßig mit einem gemeinsamen Shared Secret aus. Alternativ kann jeder Dienst ein eigenes Client-Zertifikat vorzeigen (mTLS). Der empfangende Dienst erkennt den Aufrufer dann am Zertifikat, und ein abgegriffenes Secret genügt nicht mehr.
 
 > **Stand (Stufe 1):** Nur der **Vault Service** nimmt Zertifikate an. **Project** und **Integration Flow** rufen ihn mit ihrem Dienstzertifikat auf. Alle anderen Dienste bleiben beim Shared Secret. Das Shared Secret bleibt deshalb in `io3/.env` gesetzt.
+>
+> Vault wird von fast allen Diensten aufgerufen (Worker Queue, Workflow, Inbox, Data Flow, AI-Dienste usw.). In Stufe 1 ist für einen laufenden Betrieb deshalb nur **`Both`** sinnvoll. `ClientCertificate` sperrt jeden Aufrufer ohne Dienstzertifikat aus und ist erst möglich, wenn alle Dienste ein Zertifikat vorzeigen. Bis dahin nur zum Testen verwenden.
 
 ---
 
@@ -16,7 +18,7 @@ Die io3-Dienste weisen sich untereinander standardmäßig mit einem gemeinsamen 
 |---|---|---|
 | `SharedSecret` | nur das Shared Secret | Standard, Verhalten wie bisher |
 | `Both` | Shared Secret oder Dienstzertifikat | Umstellung: erst alle Aufrufer mit Zertifikat ausstatten |
-| `ClientCertificate` | nur ein Dienstzertifikat; ohne Zertifikat scheitert schon der Verbindungsaufbau | Zielzustand |
+| `ClientCertificate` | nur ein Dienstzertifikat; ohne Zertifikat scheitert schon der Verbindungsaufbau | Zielzustand, sobald alle Aufrufer ein Zertifikat haben |
 
 Ein Dienstzertifikat gilt nur, wenn
 - es von einer der eingetragenen ausstellenden CAs stammt (`SERVICE_AUTH_CA_CRT`). Der übergeordneten Root wird nicht vertraut, sonst würden z. B. die Computerzertifikate einer Domäne mitgelten.
@@ -65,7 +67,9 @@ SERVICE_AUTH_MODE=Both
 cd io3 && docker compose up -d io-vault-service io-project-service io-integration-flow-service
 ```
 
-Danach prüfen, ob Veröffentlichen und die Vault-Knoten im Integration Flow funktionieren. Anschließend auf den Zielzustand umstellen:
+Danach prüfen, ob Veröffentlichen und die Vault-Knoten im Integration Flow funktionieren. Im Vault-Log stehen die Aufrufe von Project und Integration Flow dann mit `service:ProjectService` bzw. `service:IntegrationFlow`.
+
+Den Zielzustand erst einstellen, wenn alle Dienste, die Vault aufrufen, ein Dienstzertifikat haben (siehe Stand oben):
 
 ```bash
 SERVICE_AUTH_MODE=ClientCertificate
@@ -80,8 +84,8 @@ Zurück: `SERVICE_AUTH_MODE=SharedSecret` setzen und `VAULT_SHARED_SECRET_FOR_CA
 
 ## 4. Erneuern und sperren
 
-- **Erneuern:** Das Skript erneut ausführen, mit derselben CA. Die Dienste laden neue Dateien ohne Neustart, auch für bestehende Verbindungen.
-- **Ablauf:** Ab 30 Tagen Restlaufzeit warnt jeder Dienst im Log, und sein Health-Check meldet `Degraded`.
+- **Erneuern:** Das Skript erneut ausführen, mit derselben CA. Die Dienste lesen die neuen Dateien ohne Neustart. Neue Verbindungen nutzen das neue Zertifikat sofort. Bereits offene Verbindungen behalten das alte, bis sie neu aufgebaut werden. Deshalb rechtzeitig vor Ablauf erneuern.
+- **Ablauf:** Vault prüft sein eigenes Dienstzertifikat und die Dienst-CAs beim Start und danach täglich. Ab 30 Tagen Restlaufzeit (`SERVICE__SERVICE_AUTH__EXPIRY_WARNING_DAYS`) schreibt Vault eine Warnung ins Log, und der Health-Check `io3_service_certificate` meldet `Degraded`, abgelaufen `Unhealthy`.
 - **Sperren:** Die Seriennummer (oder den Fingerabdruck) in `SERVICE_AUTH_REVOKED` eintragen, mehrere kommagetrennt. Danach Vault neu starten.
 
 ---
@@ -90,9 +94,10 @@ Zurück: `SERVICE_AUTH_MODE=SharedSecret` setzen und `VAULT_SHARED_SECRET_FOR_CA
 
 | Meldung im Vault-Log | Ursache |
 |---|---|
-| Zertifikat einer anderen CA abgelehnt | `SERVICE_AUTH_CA_CRT` zeigt nicht auf die ausstellende CA |
-| kein URI-SAN `io3://service/…` | Zertifikat ohne Dienstnamen, z. B. ein Server- oder Computerzertifikat |
-| Zertifikat gesperrt | Seriennummer steht in `SERVICE_AUTH_REVOKED` |
-| Start bricht ab: keine Dienst-CA | `SERVICE_AUTH_MODE` ist `Both` oder `ClientCertificate`, aber die CA-Datei fehlt |
+| `Certificate validation failed` … `UntrustedRoot` oder `PartialChain` | Zertifikat einer anderen CA: `SERVICE_AUTH_CA_CRT` zeigt nicht auf die ausstellende CA |
+| `Rejected service certificate` … `has no URI SAN io3://service/<name>` | Zertifikat ohne Dienstnamen, z. B. ein Server- oder Computerzertifikat |
+| `Rejected service certificate` … `has no extended key usage clientAuth` | Zertifikat ohne Verwendung Client-Authentifizierung |
+| `Rejected service certificate` … `is on the revocation list` | Seriennummer oder Fingerabdruck steht in `SERVICE_AUTH_REVOKED` |
+| Start bricht ab: `MODE is Both, but no service CA is configured` bzw. `The service CA file … does not exist or contains no certificate` | `SERVICE_AUTH_MODE` ist `Both` oder `ClientCertificate`, aber die CA-Datei fehlt oder ist leer |
 
 Scheitert ein Aufrufer mit „Unauthenticated“, fehlt ihm im Modus `ClientCertificate` das Dienstzertifikat. Dann ist `mtls.docker-compose.yml` nicht in `COMPOSE_FILE`, oder die Datei `<Dienst>.crt` fehlt.
