@@ -9,7 +9,10 @@
 #   - mit einer vorhandenen CA (--ca-cert/--ca-key), z. B. einer Unter-CA aus AD CS, oder
 #   - mit der Dienst-CA dieses Skripts; fehlt sie, wird sie angelegt.
 #
-# Erneuern: Skript erneut aufrufen. Die Dienste laden neue Dateien ohne Neustart.
+# Ablage: <out>/<Dienst>/service.crt und service.key. Jeder Dienst bekommt sein Verzeichnis als Ganzes eingehängt;
+# so sieht er neue Dateien ohne Neustart (eine einzeln eingehängte Datei bliebe nach dem Tausch die alte).
+#
+# Erneuern: Skript erneut aufrufen. Die Dienste laden die neuen Dateien ohne Neustart.
 #
 # Aufruf:  ./create-service-certificates.sh [Optionen] [Dienst ...]
 #   --ca-cert DATEI   Zertifikat der ausstellenden CA (PEM)
@@ -111,20 +114,22 @@ EOF
   openssl x509 -req -in "$csr" -CA "$CA_CERT" -CAkey "$CA_KEY" -days "$DAYS" -sha256 \
     -extfile "$ext" -set_serial "0x$(openssl rand -hex 16)" -out "$crt" 2>/dev/null
 
-  # Erst beide Dateien fertig schreiben, dann tauschen: der Datei-Watcher der Dienste liest nie eine halbe Datei
-  cp "$key" "$OUT_DIR/.$name.key.new"; share_key "$OUT_DIR/.$name.key.new" "$OUT_DIR/$name.key"
-  cp "$crt" "$OUT_DIR/.$name.crt.new"; chmod 644 "$OUT_DIR/.$name.crt.new"
-  mv -f "$OUT_DIR/.$name.key.new" "$OUT_DIR/$name.key"
-  mv -f "$OUT_DIR/.$name.crt.new" "$OUT_DIR/$name.crt"
+  # Erst beide Dateien fertig schreiben, dann im selben Verzeichnis tauschen: der Datei-Watcher liest nie eine halbe Datei
+  dir="$OUT_DIR/$name"
+  mkdir -p "$dir"; chmod 750 "$dir"; chgrp "$CERT_GROUP" "$dir" 2>/dev/null || true
+  cp "$key" "$dir/.service.key.new"; share_key "$dir/.service.key.new" "$dir/service.key"
+  cp "$crt" "$dir/.service.crt.new"; chmod 644 "$dir/.service.crt.new"
+  mv -f "$dir/.service.key.new" "$dir/service.key"
+  mv -f "$dir/.service.crt.new" "$dir/service.crt"
 
-  serial="$(openssl x509 -in "$OUT_DIR/$name.crt" -noout -serial | cut -d= -f2)"
-  until="$(openssl x509 -in "$OUT_DIR/$name.crt" -noout -enddate | cut -d= -f2)"
+  serial="$(openssl x509 -in "$dir/service.crt" -noout -serial | cut -d= -f2)"
+  until="$(openssl x509 -in "$dir/service.crt" -noout -enddate | cut -d= -f2)"
   printf '%-20s %-34s %s\n' "$name" "$serial" "$until"
 done
 
 cat <<EOF
 
-Fertig: $OUT_DIR/<Dienst>.crt und .key
+Fertig: $OUT_DIR/<Dienst>/service.crt und service.key
 Empfangende Dienste vertrauen der ausstellenden CA über SERVICE_AUTH_CA_CRT=$CA_CERT (io3/.env).
 Ein Zertifikat sperren: Seriennummer in SERVICE_AUTH_REVOKED (io3/.env) eintragen, kommagetrennt.
 EOF

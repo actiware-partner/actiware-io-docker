@@ -28,17 +28,15 @@ services:
       SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
       SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
     volumes:
+      # Einzelne Datei, damit der CA-Schlüssel daneben nie im Container landet. Eine neue CA-Datei gilt nach Neustart von Vault.
       - <<: *serviceCertificate
         source: ${SERVICE_AUTH_CA_CRT:-/aw/CAs/service-ca.crt}
         target: /aw/CAs/service-ca.crt
         read_only: true
+      # Das Verzeichnis als Ganzes: nur so sieht der Dienst erneuerte Dateien ohne Neustart
       - <<: *serviceCertificate
-        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/VaultService.crt
-        target: /certs/service/service.crt
-        read_only: true
-      - <<: *serviceCertificate
-        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/VaultService.key
-        target: /certs/service/service.key
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/VaultService
+        target: /certs/service
         read_only: true
 
   io-project-service:
@@ -48,13 +46,10 @@ services:
       # Im Modus ClientCertificate VAULT_SHARED_SECRET_FOR_CALLERS= (leer) setzen: dann geht kein Secret mehr an Vault.
       SERVICE__ENDPOINTS__VAULTSERVICE__SHAREDSECRET: "${VAULT_SHARED_SECRET_FOR_CALLERS-${SHARED_SECRET}}"
     volumes:
+      # Das Verzeichnis als Ganzes: nur so sieht der Dienst erneuerte Dateien ohne Neustart
       - <<: *serviceCertificate
-        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ProjectService.crt
-        target: /certs/service/service.crt
-        read_only: true
-      - <<: *serviceCertificate
-        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ProjectService.key
-        target: /certs/service/service.key
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ProjectService
+        target: /certs/service
         read_only: true
 
   io-integration-flow-service:
@@ -63,11 +58,8 @@ services:
       SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
       SERVICE__ENDPOINTS__VAULTSERVICE__SHAREDSECRET: "${VAULT_SHARED_SECRET_FOR_CALLERS-${SHARED_SECRET}}"
     volumes:
+      # Das Verzeichnis als Ganzes: nur so sieht der Dienst erneuerte Dateien ohne Neustart
       - <<: *serviceCertificate
-        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IntegrationFlow.crt
-        target: /certs/service/service.crt
-        read_only: true
-      - <<: *serviceCertificate
-        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IntegrationFlow.key
-        target: /certs/service/service.key
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IntegrationFlow
+        target: /certs/service
         read_only: true

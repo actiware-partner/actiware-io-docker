@@ -48,9 +48,9 @@ Danach in `io3/.env` `SERVICE_AUTH_CA_CRT=/pfad/unter-ca.crt` setzen.
 sudo ./create-service-certificates.sh
 ```
 
-Das Skript legt die Dateien `/aw/certs/services/<Dienst>.crt` und `.key` an. Die Laufzeit ist 90 Tage, mit `--days` einstellbar. Am Ende zeigt es die Seriennummern. Mit `sudo` gehören die Schlüssel der Gruppe 3000, unter der die Container lesen. Der Schlüssel der CA wird nie in einen Container gemountet.
+Das Skript legt pro Dienst ein Verzeichnis `/aw/certs/services/<Dienst>/` mit `service.crt` und `service.key` an. Jeder Dienst bekommt nur sein eigenes Verzeichnis eingehängt, als Ganzes: Nur so sieht er erneuerte Dateien ohne Neustart. Die Laufzeit ist 90 Tage, mit `--days` einstellbar. Am Ende zeigt es die Seriennummern. Mit `sudo` gehören die Schlüssel der Gruppe 3000, unter der die Container lesen. Der Schlüssel der CA wird nie in einen Container gemountet.
 
-Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht dieselben Merkmale: EKU clientAuth, URI-SAN `io3://service/<Dienst>`, PEM-Dateien mit Zertifikat und Schlüssel unter den Namen oben.
+Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht dieselben Merkmale: EKU clientAuth, URI-SAN `io3://service/<Dienst>`, PEM-Dateien `service.crt` und `service.key` im Verzeichnis des Dienstes. Beim Austausch die neuen Dateien erst im selben Verzeichnis ablegen und dann umbenennen, damit der Dienst nie eine halbe Datei liest.
 
 ---
 
@@ -84,9 +84,10 @@ Zurück: `SERVICE_AUTH_MODE=SharedSecret` setzen und `VAULT_SHARED_SECRET_FOR_CA
 
 ## 4. Erneuern und sperren
 
-- **Erneuern:** Das Skript erneut ausführen, mit derselben CA. Die Dienste lesen die neuen Dateien ohne Neustart. Neue Verbindungen nutzen das neue Zertifikat sofort. Bereits offene Verbindungen behalten das alte, bis sie neu aufgebaut werden. Deshalb rechtzeitig vor Ablauf erneuern.
+- **Erneuern:** Das Skript erneut ausführen, mit derselben CA, auch für einzelne Dienste (`./create-service-certificates.sh ProjectService`). Die Dienste lesen die neuen Dateien ohne Neustart, nach wenigen Sekunden. Neue Verbindungen nutzen das neue Zertifikat sofort. Bereits offene Verbindungen behalten das alte, bis sie neu aufgebaut werden. Deshalb rechtzeitig vor Ablauf erneuern.
 - **Ablauf:** Vault prüft sein eigenes Dienstzertifikat und die Dienst-CAs beim Start und danach täglich. Ab 30 Tagen Restlaufzeit (`SERVICE__SERVICE_AUTH__EXPIRY_WARNING_DAYS`) schreibt Vault eine Warnung ins Log, und der Health-Check `io3_service_certificate` meldet `Degraded`, abgelaufen `Unhealthy`.
-- **Sperren:** Die Seriennummer (oder den Fingerabdruck) in `SERVICE_AUTH_REVOKED` eintragen, mehrere kommagetrennt. Danach Vault neu starten.
+- **Sperren:** Die Seriennummer (oder den Fingerabdruck) in `SERVICE_AUTH_REVOKED` eintragen, mehrere kommagetrennt, Groß-/Kleinschreibung und Doppelpunkte egal. Danach Vault neu starten. Der betroffene Dienst bekommt mit dem Skript ein neues Zertifikat, ohne Neustart.
+- **CA wechseln:** Die CA-Datei ist als einzelne Datei eingehängt, damit der CA-Schlüssel daneben nie im Container landet. Nach einer neuen CA-Datei Vault neu starten.
 
 ---
 
@@ -96,8 +97,9 @@ Zurück: `SERVICE_AUTH_MODE=SharedSecret` setzen und `VAULT_SHARED_SECRET_FOR_CA
 |---|---|
 | `Certificate validation failed` … `UntrustedRoot` oder `PartialChain` | Zertifikat einer anderen CA: `SERVICE_AUTH_CA_CRT` zeigt nicht auf die ausstellende CA |
 | `Rejected service certificate` … `has no URI SAN io3://service/<name>` | Zertifikat ohne Dienstnamen, z. B. ein Server- oder Computerzertifikat |
-| `Rejected service certificate` … `has no extended key usage clientAuth` | Zertifikat ohne Verwendung Client-Authentifizierung |
+| `Certificate validation failed` … `NotValidForUsage` | Zertifikat mit anderer Verwendung, z. B. nur Server-Authentifizierung |
+| `Rejected service certificate` … `has no extended key usage clientAuth` | Zertifikat ganz ohne Angabe der Verwendung |
 | `Rejected service certificate` … `is on the revocation list` | Seriennummer oder Fingerabdruck steht in `SERVICE_AUTH_REVOKED` |
 | Start bricht ab: `MODE is Both, but no service CA is configured` bzw. `The service CA file … does not exist or contains no certificate` | `SERVICE_AUTH_MODE` ist `Both` oder `ClientCertificate`, aber die CA-Datei fehlt oder ist leer |
 
-Scheitert ein Aufrufer mit „Unauthenticated“, fehlt ihm im Modus `ClientCertificate` das Dienstzertifikat. Dann ist `mtls.docker-compose.yml` nicht in `COMPOSE_FILE`, oder die Datei `<Dienst>.crt` fehlt.
+Scheitert ein Aufrufer mit „Unauthenticated“, fehlt ihm im Modus `ClientCertificate` das Dienstzertifikat. Dann ist `mtls.docker-compose.yml` nicht in `COMPOSE_FILE`, oder das Verzeichnis `<Dienst>/` mit `service.crt` fehlt.
