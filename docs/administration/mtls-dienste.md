@@ -217,12 +217,7 @@ Wer die Dienste anders betreibt (eigene Compose-Dateien, Kubernetes, andere Orch
 
 Den Port des internen Endpunkts für die anderen Dienste erreichbar machen, für Browser ist er nicht nötig. Ob der Endpunkt ein Client-Zertifikat anfordert, stellt der Dienst selbst nach dem Modus ein.
 
-**Module** (`io-module-*`):
-
-| Variable | Wert |
-|---|---|
-| `SERVICE__ENDPOINTS__PROJECTSERVICE__SHAREDSECRET` | Modul-Secret (`MODULE_SHARED_SECRET`) |
-| `SERVICE__ENDPOINTS__IDENTITYSERVICE__SHAREDSECRET` | leer |
+**Module** (`io-module-*`): `SERVICE__ENDPOINTS__PROJECTSERVICE__SHAREDSECRET` auf das Modul-Secret (`MODULE_SHARED_SECRET`) setzen.
 
 **Dateien:**
 
