@@ -122,6 +122,18 @@ Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht di
 
 ## 4. Umstellen
 
+Diese Schritte gelten für die mitgelieferten Compose-Dateien. Für eine eigene Bereitstellung siehe [Abschnitt 6](#6-eigene-bereitstellung-ohne-die-mitgelieferten-compose-dateien).
+
+**Vorher prüfen:**
+
+- Zwischen den Diensten läuft https (`INSTANCE_HTTP_TYPE=https`).
+- Das Serverzertifikat passt zu `EXTERNALADDRESS`. Es gilt auch für die internen Ports von Identity, Project und BFF.
+- Die internen Ports (Vorgabe 31001, 31002, 31012) sind von allen Docker-Hosts aus erreichbar. Eine Firewall zwischen den Hosts muss sie durchlassen.
+- `MODULE_SHARED_SECRET` ist gesetzt. Die Module laden ihr Paket damit beim Project Service hoch.
+- Eigene Einstellungen in einer `docker-compose.override.yml` oder anderen Zusatzdateien überschreiben keine Adressen der Dienste untereinander (`SERVICE__ENDPOINTS__*`). Sonst zeigen diese Dienste weiter auf die öffentlichen Ports und bekommen im Modus `ClientCertificate` `404`.
+
+**Schritte:**
+
 1. **Images:** Alle Dienste auf Images mit mTLS-Unterstützung bringen und wie gewohnt starten.
 2. **Zertifikate:** `sudo ./create-service-certificates.sh` (siehe oben).
 3. **`Both` einschalten**, in `io3/.env`:
@@ -129,6 +141,12 @@ Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht di
    ```bash
    COMPOSE_FILE=docker-compose.yml:mtls.docker-compose.yml
    SERVICE_AUTH_MODE=Both
+   ```
+
+   Mit gesetztem `COMPOSE_FILE` lädt Docker Compose eine vorhandene `docker-compose.override.yml` nicht mehr von selbst. Gibt es eine, gehört sie mit in die Liste, sonst fallen ihre Einstellungen ohne Meldung weg:
+
+   ```bash
+   COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml:mtls.docker-compose.yml
    ```
 
    ```bash
@@ -161,7 +179,62 @@ Wer die Zertifikate selbst ausstellt (z. B. aus einer AD-CS-Vorlage), braucht di
 
 ---
 
-## 6. Fehlersuche
+## 6. Eigene Bereitstellung (ohne die mitgelieferten Compose-Dateien)
+
+Wer die Dienste anders betreibt (eigene Compose-Dateien, Kubernetes, andere Orchestrierung), setzt dieselben Einstellungen selbst. Alle Einstellungen sind Umgebungsvariablen; `__` steht für eine Ebene der Konfiguration (`SERVICE__SERVICE_AUTH__MODE` entspricht `SERVICE:SERVICE_AUTH:MODE` in der `appsettings.json`). `<intern-Identity>` usw. sind die Adressen der internen Endpunkte, z. B. `https://io3.example.com:31001`.
+
+**Alle Dienste:**
+
+| Variable | Wert |
+|---|---|
+| `SERVICE__SERVICE_AUTH__MODE` | `SharedSecret`, `Both` oder `ClientCertificate` |
+| `SERVICE__SERVICE_AUTH__CA_CERTIFICATE` | Pfad zur ausstellenden CA der Dienstzertifikate (PEM) |
+| `SERVICE__SERVICE_AUTH__REVOKED` | optional: gesperrte Seriennummern oder Fingerabdrücke, kommagetrennt |
+| `SERVICE__SERVICE_AUTH__EXPIRY_WARNING_DAYS` | optional: Vorwarnzeit vor Ablauf, Vorgabe `30` |
+| `SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH` | Pfad zum eigenen Dienstzertifikat (`service.crt`) |
+| `SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH` | Pfad zum Schlüssel (`service.key`) |
+| `SERVICE__TRANSPORT__CA_CERTIFICATE` | optional: CA der Serverzertifikate, wenn das System ihnen nicht vertraut |
+| `SERVICE__ENDPOINTS__IDENTITYSERVICE__GRPCURL` | `<intern-Identity>` |
+
+**Je nach Dienst zusätzlich:**
+
+| Variable | Bei | Wert |
+|---|---|---|
+| `SERVICE__ENDPOINTS__PROJECTSERVICE__URL` | allen außer Project | `<intern-Project>` |
+| `SERVICE__ENDPOINTS__IDENTITYSERVICE__URL` | allen außer Identity, Project und BFF | `<intern-Identity>` |
+| `SERVICE__SERVER_AUTH__IDENTITY_SERVICE_GRPC` | Identity | `<intern-Identity>` |
+| `SERVICE__ENDPOINTS__BFFCLIENTSERVICE__URL` | Project | `<intern-BFF>` |
+
+**Interner Endpunkt bei Identity, Project und BFF:**
+
+| Variable | Wert |
+|---|---|
+| `SERVICE__SERVICE_AUTH__INTERNAL_ENDPOINT` | `Internal` (Name des Kestrel-Endpunkts unten) |
+| `KESTREL__ENDPOINTS__INTERNAL__URL` | z. B. `https://*:8443` |
+| `KESTREL__ENDPOINTS__INTERNAL__PROTOCOLS` | `Http1AndHttp2` |
+| `KESTREL__ENDPOINTS__INTERNAL__CERTIFICATE__PATH` | Serverzertifikat, wie beim öffentlichen Endpunkt |
+| `KESTREL__ENDPOINTS__INTERNAL__CERTIFICATE__KEYPATH` | Schlüssel des Serverzertifikats |
+
+Den Port des internen Endpunkts für die anderen Dienste erreichbar machen, für Browser ist er nicht nötig. Ob der Endpunkt ein Client-Zertifikat anfordert, stellt der Dienst selbst nach dem Modus ein.
+
+**Module** (`io-module-*`):
+
+| Variable | Wert |
+|---|---|
+| `SERVICE__ENDPOINTS__PROJECTSERVICE__SHAREDSECRET` | Modul-Secret (`MODULE_SHARED_SECRET`) |
+| `SERVICE__ENDPOINTS__IDENTITYSERVICE__SHAREDSECRET` | leer |
+
+**Dateien:**
+
+- Das Dienstzertifikat als Verzeichnis einhängen, nicht als einzelne Dateien. Nur so sieht der Dienst erneuerte Dateien ohne Neustart. In Kubernetes deshalb kein `subPath` für diese Dateien.
+- Der Prozess des Dienstes muss den Schlüssel lesen können.
+- Der Schlüssel der CA gehört auf keinen Dienst.
+
+Die Reihenfolge der Umstellung bleibt wie in Abschnitt 4: erst alle Dienste mit Zertifikat in `Both`, dann `ClientCertificate`.
+
+---
+
+## 7. Fehlersuche
 
 | Symptom | Ursache |
 |---|---|
