@@ -1,0 +1,284 @@
+# mTLS zwischen den io3-Diensten.
+#
+# Jeder Dienst weist sich bei anderen Diensten mit seinem Dienstzertifikat aus und nimmt Dienstaufrufe per Zertifikat an.
+# Identity, Project und BFF bedienen Browser: Ihr öffentlicher Port fordert nie ein Zertifikat an. Für Dienstaufrufe
+# bekommen sie einen zweiten Endpunkt "Internal" (Container-Port 8443). Veröffentlicht wird er unter
+# IDENTITY_INTERNAL_PORT, PROJECT_INTERNAL_PORT und BFF_INTERNAL_PORT; ohne diese unter INSTANCE_INTERNAL_PORT_PREFIX
+# (Vorgabe 31): 31001 Identity, 31002 Project, 31012 BFF. Die anderen Dienste rufen dort die Identity-gRPC-Verwaltung,
+# den Project Service (Einstellungen holen) und der Project Service den BFF (Einstellungen senden).
+#
+# Einschalten (siehe docs/administration/mtls-dienste.md):
+#   1. ./create-service-certificates.sh            Dienstzertifikate für alle Dienste erzeugen
+#   2. in io3/.env: COMPOSE_FILE=docker-compose.yml:mtls.docker-compose.yml
+#                   SERVICE_AUTH_MODE=Both          erst alle Images mit mTLS-Unterstützung, dann ClientCertificate
+#   3. docker compose up -d
+#
+# Setzt https zwischen den Diensten voraus (INSTANCE_HTTP_TYPE=https). Das Shared Secret bleibt gesetzt und wird weiter
+# mitgesendet; im Modus ClientCertificate zählt beim Empfänger allein das Zertifikat.
+# Module (io-module-*) bleiben beim Shared Secret. Ohne diese Datei bleibt alles beim Shared Secret.
+
+# Je Dienst wird sein Zertifikatsverzeichnis <SERVICE_CERT_DIR>/<Dienstname> als Ganzes nach /certs/service eingehängt:
+# nur so sieht der Dienst erneuerte Dateien ohne Neustart.
+x-serviceCertificate: &serviceCertificate
+  type: bind
+  read_only: true
+  bind:
+    create_host_path: false
+
+# Ausstellende CA der Dienstzertifikate als einzelne Datei, damit der CA-Schlüssel daneben nie im Container landet.
+# Eine neue CA-Datei gilt nach Neustart der Dienste.
+x-serviceCa: &serviceCa
+  <<: *serviceCertificate
+  source: ${SERVICE_AUTH_CA_CRT:-/aw/CAs/service-ca.crt}
+  target: /aw/CAs/service-ca.crt
+
+# Für alle Dienste
+x-serviceAuthEnv: &serviceAuthEnv
+  # SharedSecret | Both | ClientCertificate. Both nimmt beides an und ist für die Umstellung gedacht.
+  # ClientCertificate: ein Dienstaufruf ohne gültiges Zertifikat bekommt 401, anonyme Health-Endpunkte bleiben erreichbar.
+  SERVICE__SERVICE_AUTH__MODE: "${SERVICE_AUTH_MODE:-Both}"
+  # Nur Zertifikate dieser ausstellenden CA(s) gelten als Dienstausweis, nie die ganze Root.
+  SERVICE__SERVICE_AUTH__CA_CERTIFICATE: "/aw/CAs/service-ca.crt"
+  # Gesperrte Dienstzertifikate: Seriennummern oder Fingerabdrücke, kommagetrennt.
+  SERVICE__SERVICE_AUTH__REVOKED: "${SERVICE_AUTH_REVOKED:-}"
+  # Eigenes Dienstzertifikat für ausgehende Aufrufe
+  SERVICE__TRANSPORT__CLIENT_CERTIFICATE__PATH: "/certs/service/service.crt"
+  SERVICE__TRANSPORT__CLIENT_CERTIFICATE__KEYPATH: "/certs/service/service.key"
+  # Identity-gRPC (Berechtigungen registrieren, Lookup) über den internen Port.
+  SERVICE__ENDPOINTS__IDENTITYSERVICE__GRPCURL: "https://${EXTERNALADDRESS}:${IDENTITY_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}001}"
+
+# Für alle Dienste außer dem Project Service selbst: Einstellungen über den internen Port des Project Service holen
+x-internalProjectEnv: &internalProjectEnv
+  SERVICE__ENDPOINTS__PROJECTSERVICE__URL: "https://${EXTERNALADDRESS}:${PROJECT_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}002}"
+
+# Für alle Dienste außer Identity, Project und BFF: Dienstaufrufe an Identity (Delegation, Einstellungen, Verwaltung) gehen
+# über den internen Port. JWKS bleibt anonym abrufbar, eine Issuer-Prüfung gegen diese URL gibt es nicht.
+# Project und BFF behalten die öffentliche URL, weil sie Browser zur Anmeldung dorthin schicken; sie nutzen für Dienstaufrufe GRPCURL.
+x-internalIdentityUrlEnv: &internalIdentityUrlEnv
+  SERVICE__ENDPOINTS__IDENTITYSERVICE__URL: "https://${EXTERNALADDRESS}:${IDENTITY_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}001}"
+
+# Nur Identity, Project und BFF: zweiter Endpunkt für Dienstaufrufe, gleiches Serverzertifikat wie der öffentliche.
+# Der Modus gilt nur hier; im Modus ClientCertificate antworten Dienst-Routen (gRPC-Verwaltung, Einstellungen) auf dem
+# öffentlichen Port mit 404. In Both bleiben sie dort mit dem Shared Secret erreichbar (Übergang, z. B. für Module).
+x-internalEndpointEnv: &internalEndpointEnv
+  SERVICE__SERVICE_AUTH__INTERNAL_ENDPOINT: "Internal"
+  KESTREL__ENDPOINTS__INTERNAL__URL: "https://*:8443"
+  KESTREL__ENDPOINTS__INTERNAL__PROTOCOLS: "Http1AndHttp2"
+  KESTREL__ENDPOINTS__INTERNAL__CERTIFICATE__PATH: "/certs/server.crt"
+  KESTREL__ENDPOINTS__INTERNAL__CERTIFICATE__KEYPATH: "/certs/server.key"
+
+services:
+  io-vault-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/VaultService
+        target: /certs/service
+
+  io-identity-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalEndpointEnv]
+      # Die Identity liest ihre eigene Adresse aus SERVER_AUTH
+      SERVICE__SERVER_AUTH__IDENTITY_SERVICE_GRPC: "https://${EXTERNALADDRESS}:${IDENTITY_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}001}"
+    ports:
+      - "${IDENTITY_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}001}:8443"
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IdentityService
+        target: /certs/service
+
+  io-project-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalEndpointEnv]
+      # Einstellungen an den BFF über dessen internen Port senden
+      SERVICE__ENDPOINTS__BFFCLIENTSERVICE__URL: "https://${EXTERNALADDRESS}:${BFF_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}012}"
+    ports:
+      - "${PROJECT_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}002}:8443"
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ProjectService
+        target: /certs/service
+
+  io-ocr-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/OcrService
+        target: /certs/service
+
+  io-worker-queue-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/WorkerQueueService
+        target: /certs/service
+
+  io-ai-chat-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/AiChatService
+        target: /certs/service
+
+  io-workflow-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/WorkflowService
+        target: /certs/service
+
+  io-data-flow-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/DataFlowService
+        target: /certs/service
+
+  io-object-storage-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ObjectStorageService
+        target: /certs/service
+
+  io-client-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/ClientService
+        target: /certs/service
+
+  io-bff-client-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalEndpointEnv]
+    ports:
+      - "${BFF_INTERNAL_PORT:-${INSTANCE_INTERNAL_PORT_PREFIX:-31}012}:8443"
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/BffClientService
+        target: /certs/service
+
+  io-document-viewer-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/DocumentViewerService
+        target: /certs/service
+
+  io-ai-rag-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/AiRagService
+        target: /certs/service
+
+  io-inbox-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/InboxService
+        target: /certs/service
+
+  io-sdk-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/SdkService
+        target: /certs/service
+
+  io-ai-agent-functions-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/AiAgentFunctionsService
+        target: /certs/service
+
+  io-notification-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/NotificationService
+        target: /certs/service
+
+  io-docs-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/DocsService
+        target: /certs/service
+
+  io-lookup-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/LookupService
+        target: /certs/service
+
+  io-integration-flow-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/IntegrationFlowService
+        target: /certs/service
+
+  io-ai-transcription-service:
+    environment:
+      <<: [*serviceAuthEnv, *internalProjectEnv, *internalIdentityUrlEnv]
+    volumes:
+      - *serviceCa
+      - <<: *serviceCertificate
+        source: ${SERVICE_CERT_DIR:-/aw/certs/services}/AiTranscriptionService
+        target: /certs/service
+
+  # Module haben kein Dienstzertifikat. Ihr einziger Aufruf beim Project Service ist das Hochladen des Modulpakets
+  # beim Start (PUT api/v3/modules). Dafür senden sie das Modul-Secret statt des Plattform-Secrets; Project nimmt es nur
+  # auf dieser Route an, auch im Modus ClientCertificate. Das Plattform-Secret bleibt damit im Zertifikats-Modus draußen.
+  io-module-core:
+    environment: &moduleUploadEnv
+      SERVICE__ENDPOINTS__PROJECTSERVICE__SHAREDSECRET: "${MODULE_SHARED_SECRET}"
+
+  io-module-output-manager:
+    environment: *moduleUploadEnv
+
+  io-module-barcode:
+    environment: *moduleUploadEnv
+
+  io-module-pdf-processor:
+    environment: *moduleUploadEnv
