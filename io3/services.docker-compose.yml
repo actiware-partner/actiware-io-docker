@@ -198,6 +198,8 @@ services:
       <<:
         [*dbEnv, *secureEnv, *redisEnv, *logEnv, *notificationEnv, *identityEnv, *projectEnv, *corsEnv]
       SERVICE__DATABASE__DATABASE: "${DATABASE_PREFIX:-io3}-backend-identity"
+      # The Identity reads its database name from NAME; without it a second instance would use io3-backend-identity
+      SERVICE__DATABASE__NAME: "${DATABASE_PREFIX:-io3}-backend-identity"
       SERVICE__DEFAULT__USERNAME: "${DEFAULT_USER}"
       SERVICE__DEFAULT__PASSWORD: "${DEFAULT_PASS}"
       SERVICE__DEFAULT__WEB_CLIENT_ID: "${CLIENT_ID}"
