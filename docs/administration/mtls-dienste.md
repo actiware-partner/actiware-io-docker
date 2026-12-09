@@ -23,7 +23,7 @@ Die io3-Dienste weisen sich untereinander standardmäßig mit einem gemeinsamen 
 Im Modus `ClientCertificate` fordert der Dienst beim Verbindungsaufbau ein Zertifikat an, verlangt es aber nicht. Die Verbindung kommt also auch ohne Zertifikat zustande. Ein Dienstaufruf ohne gültiges Dienstzertifikat bekommt dann `401` (gRPC: `Unauthenticated`). Anonyme Health-Endpunkte bleiben ohne Zertifikat erreichbar, Health-Checks und Monitoring brauchen also kein Zertifikat.
 
 Ein Dienstzertifikat gilt nur, wenn
-- es von einer der eingetragenen ausstellenden CAs stammt (`SERVICE_AUTH_CA_CRT`). Der übergeordneten Root wird nicht vertraut, sonst würden z. B. die Computerzertifikate einer Domäne mitgelten.
+- es von einer der eingetragenen ausstellenden CAs stammt (`SERVICE_AUTH_CA_CRT`). Ist das eine Unter-CA, genügt sie allein; die übergeordnete Root gehört nicht in die Datei und wird nicht vertraut, sonst würden z. B. die Zertifikate anderer Unter-CAs derselben Root mitgelten.
 - es die Verwendung **Client-Authentifizierung** (EKU clientAuth) erlaubt.
 - es den Dienstnamen als URI im SAN trägt: `io3://service/<Dienstname>`.
 - es gültig und nicht gesperrt ist (`SERVICE_AUTH_REVOKED`).
@@ -106,7 +106,7 @@ Woher die Zertifikate kommen, entscheidet die Installation. Das Skript im Hauptv
 sudo ./create-service-certificates.sh --ca-cert /pfad/unter-ca.crt --ca-key /pfad/unter-ca.key
 ```
 
-Danach in `io3/.env` `SERVICE_AUTH_CA_CRT=/pfad/unter-ca.crt` setzen.
+Danach in `io3/.env` `SERVICE_AUTH_CA_CRT=/pfad/unter-ca.crt` setzen, nur die Unter-CA, ohne ihre Root.
 
 **Ohne eigene PKI**: Das Skript legt eine eigene Dienst-CA an (`/aw/CAs/service-ca.crt` und `.key`) und nutzt sie bei jedem weiteren Aufruf wieder:
 
@@ -239,9 +239,9 @@ Die Reihenfolge der Umstellung bleibt wie in Abschnitt 4: erst alle Dienste mit 
 
 | Meldung im Log des empfangenden Dienstes | Ursache |
 |---|---|
-| `Certificate validation failed` … `UntrustedRoot` oder `PartialChain` | Zertifikat einer anderen CA: `SERVICE_AUTH_CA_CRT` zeigt nicht auf die ausstellende CA |
+| `Certificate validation failed` … `not issued by a configured service CA` | Zertifikat einer anderen CA: `SERVICE_AUTH_CA_CRT` zeigt nicht auf die ausstellende CA |
+| `Certificate validation failed` … `chain is not valid` | Kette fehlerhaft, z. B. die ausstellende CA abgelaufen |
 | `Rejected service certificate` … `has no URI SAN io3://service/<name>` | Zertifikat ohne Dienstnamen, z. B. ein Server- oder Computerzertifikat |
-| `Certificate validation failed` … `NotValidForUsage` | Zertifikat mit anderer Verwendung, z. B. nur Server-Authentifizierung |
-| `Rejected service certificate` … `has no extended key usage clientAuth` | Zertifikat ganz ohne Angabe der Verwendung |
+| `Rejected service certificate` … `has no extended key usage clientAuth` | Zertifikat ohne Client-Authentifizierung, z. B. nur für Server-Authentifizierung oder ganz ohne Angabe der Verwendung |
 | `Rejected service certificate` … `is on the revocation list` | Seriennummer oder Fingerabdruck steht in `SERVICE_AUTH_REVOKED` |
 | Start bricht ab: `MODE is Both, but no service CA is configured` bzw. `The service CA file … does not exist or contains no certificate` | `SERVICE_AUTH_MODE` ist `Both` oder `ClientCertificate`, aber die CA-Datei fehlt oder ist leer |
