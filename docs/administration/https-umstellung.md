@@ -115,6 +115,14 @@ sudo cp /aw/CAs/ca.crt /etc/pki/ca-trust/source/anchors/actiware-ca.crt
 sudo update-ca-trust
 ```
 
+### Prüfung zwischen den io3-Diensten
+
+Die io3-Dienste prüfen bei Verbindungen untereinander das Serverzertifikat. Es gilt, wenn das System im Container ihm vertraut oder wenn es von der CA in `/aw/CAs/ca.crt` (Variable `CERT_CA_CRT`) ausgestellt ist. Option A und Option B funktionieren damit beide; bei Option B ist `server.crt` selbst die CA. Der Hostname im Zertifikat muss zu `EXTERNALADDRESS` passen.
+
+Ein Dienst mit fremdem oder abgelaufenem Zertifikat wird nicht mehr angesprochen; das Log nennt Ziel, Grund und Aussteller.
+
+Mit `INSTANCE_HTTP_TYPE=http` muss zusätzlich `TRANSPORT_ALLOW_PLAIN_HTTP=true` in `io3/.env` stehen. Ohne diesen Schalter starten die Dienste nicht bzw. lehnen `http://`-Ziele ab, weil sonst Secrets und Tokens unverschlüsselt übertragen würden. Mit dem Schalter loggt jeder Dienst beim Start eine Warnung je `http://`-Ziel.
+
 ---
 
 ## 5. ENV-Variablen prüfen
@@ -134,7 +142,7 @@ CA_DIR=/aw/CAs
 EXTERNALADDRESS=meinserver.example.com
 ```
 
-> `INSTANCE_HTTP_TYPE` ist in `io3/.env` standardmäßig auf `https` gesetzt und muss nicht geändert werden.
+> `INSTANCE_HTTP_TYPE` ist in `io3/.env` standardmäßig auf `https` gesetzt und muss nicht geändert werden. Wer `http` einsetzt, setzt zusätzlich `TRANSPORT_ALLOW_PLAIN_HTTP=true`.
 
 ---
 
