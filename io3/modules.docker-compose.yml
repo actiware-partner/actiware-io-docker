@@ -42,7 +42,7 @@ services:
         source: "${IMPORTS_DIR:-/aw/imports}"
         target: /imports
         bind:
-          propagation: shared
+          propagation: "${IMPORTS_PROPAGATION:-shared}"
 #    depends_on:
 #      io-project-service:
 #        condition: service_healthy
@@ -64,7 +64,7 @@ services:
         source: "${IMPORTS_DIR:-/aw/imports}"
         target: /imports
         bind:
-          propagation: shared
+          propagation: "${IMPORTS_PROPAGATION:-shared}"
     depends_on:
       io-project-service:
         condition: service_healthy

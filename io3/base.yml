@@ -19,6 +19,8 @@ services:
   baseContainer:
     extends:
       service: stumpContainer
+    # init is required: as PID 1 a crashing dotnet process ignores its own SIGABRT, hangs at 100% CPU and never triggers the restart policy
+    init: true
     volumes:
       - "/etc/ssl/certs:/etc/ssl/certs:ro"
 
