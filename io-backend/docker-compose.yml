@@ -42,6 +42,7 @@ services:
           -c ssl_ca_file=/aw/CAs/ca.crt \
           -c ssl_min_protocol_version=TLSv1.2 \
           -c listen_addresses='*' \
+          -c max_connections=${DATABASE_MAX_CONNECTIONS:-300} \
           -c config_file=/etc/postgresql/awRunAddons/LogsToConsole.conf
     environment:
       LANG: "${LANG_POSTGRES:-en_US.utf8}"
