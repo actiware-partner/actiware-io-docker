@@ -126,6 +126,7 @@ services:
       <<: [*defaultHealthCheck]
       test: ["CMD", "redis-cli",
              "--tls",
+             "--tls-expected-peer-name", "${EXTERNALADDRESS}",
              "--cert", "/tls/server.crt",
              "--key", "/tls/server.key",
              "--cacert", "/aw/CAs/ca.crt",
@@ -187,7 +188,8 @@ services:
       - "/etc/ssl/certs:/etc/solr/ssl:ro"
     environment:
       SOLR_AUTH_TYPE: basic
-      SOLR_AUTHENTICATION_OPTS: "-Dbasicauth=${SOLR_USER}:${SOLR_PASS}"
+      SOLR_MODE: user-managed
+      SOLR_AUTHENTICATION_OPTS: "-Dsolr.security.auth.basicauth.credentials=${SOLR_USER}:${SOLR_PASS}"
       SOLR_OPTS: "-XX:-UseLargePages"
       SOLR_HEAP: ${SOLR_HEAP:-1G}
     ulimits:
@@ -204,7 +206,7 @@ services:
     command:
       - bash
       - "-c"
-      - "precreate-core io3-objects; exec solr -f"
+      - "precreate-core io3-objects; exec solr-foreground --user-managed"
 
   weaviate:
     extends:
