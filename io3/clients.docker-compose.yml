@@ -65,6 +65,8 @@ services:
       SERVICE__ENDPOINTS__SERVICE__URL: "${INSTANCE_HTTP_TYPE:-https}://${EXTERNALADDRESS}:${INSTANCE_PORT_PREFIX:-30}012"
       SERVICE__ENDPOINTS__SERVICE__CLIENTID: "${CLIENT_ID}"
       SERVICE__ENDPOINTS__SERVICE__CLIENTSECRET: "${CLIENT_SECRET}"
+      # Origins that may embed the integration client in an iframe (.env). Empty = same origin only (X-Frame-Options: SAMEORIGIN).
+      FRAME_ANCESTORS: "${FRAME_ANCESTORS:-}"
     depends_on:
       io-identity-service:
         condition: service_started
