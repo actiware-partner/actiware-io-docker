@@ -67,6 +67,8 @@ services:
       SERVICE__ENDPOINTS__SERVICE__CLIENTSECRET: "${CLIENT_SECRET}"
       # Origins that may embed the integration client in an iframe (.env). Empty = same origin only (X-Frame-Options: SAMEORIGIN).
       FRAME_ANCESTORS: "${FRAME_ANCESTORS:-}"
+      # Web client opened as "full client" (.env). Empty = web client of this installation.
+      SERVICE__ENDPOINTS__SERVICE__FULLCLIENTURL: "${FULL_CLIENT_URL:-${INSTANCE_HTTP_TYPE:-https}://${EXTERNALADDRESS}:${INSTANCE_PORT_PREFIX:-30}202}"
     depends_on:
       io-identity-service:
         condition: service_started
