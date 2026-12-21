@@ -71,7 +71,8 @@ services:
           create_host_path: false
     healthcheck:
       <<: [*defaultHealthCheck]
-      test: ["CMD", "pg_isready", "--username=${DATABASE_USER}"]
+      # Without --dbname pg_isready uses the user name and postgres logs 'database does not exist'.
+      test: ["CMD", "pg_isready", "--username=${DATABASE_USER}", "--dbname=postgres"]
     ports:
       - "${INSTANCE_PORT_PREFIX:-30}432:5432"
 
@@ -81,6 +82,9 @@ services:
       service: stumpContainer
 
     image: "${VERSION_IO_BACKEND_QDRANT:-qdrant/qdrant:v1}"
+    # Group that may read the server key (root without DAC_OVERRIDE cannot read a 640 key).
+    group_add:
+      - 3000
     environment:
       QDRANT__TELEMETRY_DISABLED: "true"
       QDRANT__SERVICE__API_KEY: "${QDRANT_API_KEY}"
@@ -190,7 +194,8 @@ services:
     environment:
       SOLR_AUTH_TYPE: basic
       SOLR_MODE: user-managed
-      SOLR_AUTHENTICATION_OPTS: "-Dsolr.security.auth.basicauth.credentials=${SOLR_USER}:${SOLR_PASS}"
+      # Solr 9.11 does not start without -Dbasicauth (NPE in PreemptiveBasicAuthClientBuilderFactory).
+      SOLR_AUTHENTICATION_OPTS: "-Dbasicauth=${SOLR_USER}:${SOLR_PASS} -Dsolr.security.auth.basicauth.credentials=${SOLR_USER}:${SOLR_PASS}"
       SOLR_OPTS: "-XX:-UseLargePages"
       SOLR_HEAP: ${SOLR_HEAP:-1G}
     ulimits:
